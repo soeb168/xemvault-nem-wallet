@@ -157,54 +157,129 @@ data class SeedNode(
  * Users can also add, pin, and set their own private/supernode URL as Default.
  */
 object NemSeedNodes {
+    const val DEFAULT_MAINNET_URL = "https://arasio.tsvr.net:7891"
+    const val DEFAULT_TESTNET_URL = "https://ntn1.dusanjp.com:7891"
+
+    /**
+     * Retired seed URLs from earlier builds that are offline, refused, or misclassified.
+     * Automatically pruned on startup for existing installations (custom nodes untouched).
+     */
+    val legacyDeadUrls: Set<String> = setOf(
+        "https://hugealice3.nem.ninja:7891",
+        "https://alice2.nem.ninja:7891",
+        "https://alice3.nem.ninja:7891",
+        "http://san.nem.ninja:7890",
+        "http://go.nem.ninja:7890",
+        "http://nemp.nem.ninja:7890",
+        "https://hugealice2.nem.ninja:7891",
+        "http://hugetestalice.nem.ninja:7890",
+    )
+
     val defaults: List<SeedNode> = listOf(
+        // Verified live MAINNET HTTPS (TLS :7891)
         SeedNode(
-            name = "HugeAlice 3",
-            url = "https://hugealice3.nem.ninja:7891",
-            region = "Global TLS",
+            name = "Arasio (SSL)",
+            url = DEFAULT_MAINNET_URL,
+            region = "Jepang TLS",
             network = "MAINNET",
             isDefaultSeed = true,
         ),
         SeedNode(
-            name = "Alice 2 (SSL)",
-            url = "https://alice2.nem.ninja:7891",
-            region = "Eropa",
+            name = "Awaodori (SSL)",
+            url = "https://awaodori.kasanetalk.net:7891",
+            region = "Jepang TLS",
             network = "MAINNET",
         ),
         SeedNode(
-            name = "Alice 3 (SSL)",
-            url = "https://alice3.nem.ninja:7891",
-            region = "Asia Pasifik",
+            name = "Gomasio (SSL)",
+            url = "https://gomasio.tsvr.net:7891",
+            region = "Jepang TLS",
             network = "MAINNET",
         ),
         SeedNode(
-            name = "San NIS1 Node",
-            url = "http://san.nem.ninja:7890",
-            region = "Asia Tenggara",
+            name = "Yosakoi (SSL)",
+            url = "https://yosakoi.kasanetalk.net:7891",
+            region = "Jepang TLS",
             network = "MAINNET",
         ),
         SeedNode(
-            name = "Go NIS1 Node",
-            url = "http://go.nem.ninja:7890",
-            region = "Global",
+            name = "Hanabi (SSL)",
+            url = "https://hanabi.kasanetalk.net:7891",
+            region = "Jepang TLS",
             network = "MAINNET",
         ),
         SeedNode(
-            name = "Nemp Mainnet",
-            url = "http://nemp.nem.ninja:7890",
-            region = "Amerika",
+            name = "DusanJP (SSL)",
+            url = "https://1n.dusanjp.com:7891",
+            region = "Jepang TLS",
             network = "MAINNET",
         ),
         SeedNode(
-            name = "HugeAlice Testnet",
-            url = "https://hugealice2.nem.ninja:7891",
+            name = "Symbolism Nagoya (SSL)",
+            url = "https://symbolism.from.nagoya:7891",
+            region = "Jepang TLS",
+            network = "MAINNET",
+        ),
+        SeedNode(
+            name = "SioRamen (SSL)",
+            url = "https://sioramen.tsvr.net:7891",
+            region = "Jepang TLS",
+            network = "MAINNET",
+        ),
+        SeedNode(
+            name = "Mosio (SSL)",
+            url = "https://mosio.tsvr.net:7891",
+            region = "Jepang TLS",
+            network = "MAINNET",
+        ),
+        // Verified live MAINNET HTTP (:7890) fallback nodes
+        SeedNode(
+            name = "HugeAlice 3",
+            url = "http://hugealice3.nem.ninja:7890",
+            region = "Jerman HTTP",
+            network = "MAINNET",
+        ),
+        SeedNode(
+            name = "HugeAlice 2",
+            url = "http://hugealice2.nem.ninja:7890",
+            region = "Jerman HTTP",
+            network = "MAINNET",
+        ),
+        SeedNode(
+            name = "Alpaquita",
+            url = "http://75.119.142.41:7890",
+            region = "Prancis HTTP",
+            network = "MAINNET",
+        ),
+        // Verified live TESTNET HTTPS & HTTP nodes
+        SeedNode(
+            name = "Testnet 1a (SSL)",
+            url = DEFAULT_TESTNET_URL,
             region = "Testnet TLS",
             network = "TESTNET",
         ),
         SeedNode(
-            name = "NIS1 Testnet",
-            url = "http://hugetestalice.nem.ninja:7890",
-            region = "Testnet Public",
+            name = "Testnet 2a (SSL)",
+            url = "https://ntn2.dusanjp.com:7891",
+            region = "Testnet TLS",
+            network = "TESTNET",
+        ),
+        SeedNode(
+            name = "Ocracoke Testnet",
+            url = "http://ocracoke.nemtest.net:7890",
+            region = "Testnet HTTP",
+            network = "TESTNET",
+        ),
+        SeedNode(
+            name = "Tortuga Testnet",
+            url = "http://tortuga.nemtest.net:7890",
+            region = "Testnet HTTP",
+            network = "TESTNET",
+        ),
+        SeedNode(
+            name = "Libertalia Testnet",
+            url = "http://libertalia.nemtest.net:7890",
+            region = "Testnet HTTP",
             network = "TESTNET",
         ),
     )

@@ -113,6 +113,27 @@ class FeatureSecurityAndParserTest {
     }
 
     @Test
+    fun nemScanNodeFetcher_extractNodesFromNodeWatchJson_prefersTipHeightAndDomainTls() {
+        val fetcher = NemScanNodeFetcher()
+        val json = """
+            [
+              { "name": "Lagging", "endpoint": "http://slow.example.org:7890", "height": 5000000 },
+              { "name": "Arasio", "endpoint": "http://arasio.tsvr.net:7890", "height": 5931506 },
+              { "name": "Alpaquita", "endpoint": "http://75.119.142.41:7890", "height": 5931506 },
+              { "name": "Unsafe", "endpoint": "http://127.0.0.1:7890", "height": 5931506 }
+            ]
+        """.trimIndent()
+        val nodes = fetcher.extractNodesFromNodeWatchJson(json, network = "MAINNET")
+        val urls = nodes.map { it.url }
+        assertEquals("https://arasio.tsvr.net:7891", urls.first())
+        assertTrue(urls.contains("http://arasio.tsvr.net:7890"))
+        assertTrue(urls.contains("http://75.119.142.41:7890"))
+        // Should not fabricate HTTPS:7891 for raw IPv4 hosts
+        assertFalse(urls.contains("https://75.119.142.41:7891"))
+        assertFalse(urls.any { it.contains("127.0.0.1") })
+    }
+
+    @Test
     fun nemQrParser_handlesHyphenatedAddressAndAlternateKeys() {
         val hyphenated = "NB3HYY-XEBPMK-3UI76B-KQ7MCX-K7B6YP-GC3OZ3-LZMD"
         val parsedPlain = NemQrParser.parse(hyphenated)

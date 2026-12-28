@@ -18,8 +18,8 @@ private val Context.xemDataStore: DataStore<Preferences> by preferencesDataStore
 data class VaultPreferences(
     val autoNodeEnabled: Boolean = true,
     val selectedNetwork: String = "MAINNET", // MAINNET or TESTNET
-    val activeNodeUrl: String = "https://hugealice3.nem.ninja:7891",
-    val defaultNodeUrl: String = "https://hugealice3.nem.ninja:7891",
+    val activeNodeUrl: String = "https://arasio.tsvr.net:7891",
+    val defaultNodeUrl: String = "https://arasio.tsvr.net:7891",
     val syncIntervalSeconds: Int = 60,
     val lastGlobalSyncMs: Long = 0L,
     val highSpeedParallelSync: Boolean = true,
@@ -112,8 +112,8 @@ class PreferencesStore(private val context: Context) {
         VaultPreferences(
             autoNodeEnabled = prefs[Keys.AUTO_NODE] ?: true,
             selectedNetwork = prefs[Keys.NETWORK] ?: "MAINNET",
-            activeNodeUrl = prefs[Keys.ACTIVE_NODE_URL] ?: "https://hugealice3.nem.ninja:7891",
-            defaultNodeUrl = prefs[Keys.DEFAULT_NODE_URL] ?: "https://hugealice3.nem.ninja:7891",
+            activeNodeUrl = prefs[Keys.ACTIVE_NODE_URL] ?: "https://arasio.tsvr.net:7891",
+            defaultNodeUrl = prefs[Keys.DEFAULT_NODE_URL] ?: "https://arasio.tsvr.net:7891",
             syncIntervalSeconds = prefs[Keys.SYNC_INTERVAL_SEC] ?: 60,
             lastGlobalSyncMs = prefs[Keys.LAST_GLOBAL_SYNC_MS] ?: 0L,
             highSpeedParallelSync = prefs[Keys.PARALLEL_SYNC] ?: true,

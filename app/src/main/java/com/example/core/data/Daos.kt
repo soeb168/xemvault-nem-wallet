@@ -30,6 +30,9 @@ interface NodeDao {
     @Query("DELETE FROM nodes WHERE url = :url AND isCustom = 1")
     suspend fun deleteCustomNode(url: String)
 
+    @Query("DELETE FROM nodes WHERE url IN (:urls) AND isCustom = 0")
+    suspend fun deleteNonCustomByUrls(urls: List<String>)
+
     @Query("SELECT COUNT(*) FROM nodes")
     suspend fun count(): Int
 }

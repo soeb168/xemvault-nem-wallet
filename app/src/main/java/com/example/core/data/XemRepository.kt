@@ -63,21 +63,35 @@ class XemRepository(
         harvestDao.observeForWallet(address)
 
     suspend fun ensureSeedNodes() {
-        val currentCount = nodeDao.count()
-        if (currentCount == 0) {
-            val seedEntities = NemSeedNodes.defaults.map { seed ->
-                NodeEntity(
-                    url = seed.url,
-                    name = seed.name,
-                    region = seed.region,
-                    network = seed.network,
-                    isCustom = false,
-                    isDefault = seed.isDefaultSeed,
-                    isTls = NemAddressValidator.isSecureHttps(seed.url),
-                    statusMessage = "Menunggu pemindaian",
-                )
-            }
-            nodeDao.insertAllIgnore(seedEntities)
+        val deadUrls = NemSeedNodes.legacyDeadUrls.toList()
+        if (deadUrls.isNotEmpty()) {
+            nodeDao.deleteNonCustomByUrls(deadUrls)
+        }
+        val seedEntities = NemSeedNodes.defaults.map { seed ->
+            NodeEntity(
+                url = seed.url,
+                name = seed.name,
+                region = seed.region,
+                network = seed.network,
+                isCustom = false,
+                isDefault = seed.isDefaultSeed,
+                isTls = NemAddressValidator.isSecureHttps(seed.url),
+                statusMessage = "Menunggu pemindaian",
+            )
+        }
+        nodeDao.insertAllIgnore(seedEntities)
+
+        val currentPrefs = prefs.preferences.first()
+        val fallbackUrl = if (currentPrefs.selectedNetwork == "TESTNET") {
+            NemSeedNodes.DEFAULT_TESTNET_URL
+        } else {
+            NemSeedNodes.DEFAULT_MAINNET_URL
+        }
+        if (currentPrefs.defaultNodeUrl in NemSeedNodes.legacyDeadUrls) {
+            prefs.setDefaultNodeUrl(fallbackUrl)
+            nodeDao.setDefaultNode(fallbackUrl)
+        } else if (currentPrefs.activeNodeUrl in NemSeedNodes.legacyDeadUrls) {
+            prefs.setActiveNodeUrl(fallbackUrl)
         }
     }
 
@@ -354,8 +368,8 @@ class XemRepository(
                 lastCheckedMs = nowMs,
                 statusMessage = probe.statusMessage,
             )
-            // Keep online nodes and also keep nemscan.io-advertised entries for user visibility
-            if (probe.online || cand.source == "nemscan.io") {
+            // Keep online nodes and also keep nemscan.io/nodewatch-advertised entries for user visibility
+            if (probe.online || cand.source == "nemscan.io" || cand.source == "nodewatch") {
                 val existing = nodeDao.getByUrl(cand.url)
                 if (existing == null || !existing.isCustom) {
                     nodeDao.upsert(

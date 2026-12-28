@@ -37,6 +37,15 @@ class NemScanNodeFetcher {
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
     )
 
+    private val listAdapter = Moshi.Builder().build().adapter<List<Map<String, Any?>>>(
+        Types.newParameterizedType(
+            List::class.java,
+            Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
+        )
+    )
+
+    private val nodeWatchMainnetEndpoint = "https://nodewatch.symbol.tools/api/nem/nodes"
+
     private val nemscanEndpoints = listOf(
         "https://nemscan.io/api/nodes",
         "https://nemscan.io/nodes.json",
@@ -44,6 +53,7 @@ class NemScanNodeFetcher {
     )
 
     private val rawNodeUrlRegex = Regex("""https?://[a-zA-Z0-9.-]+:(?:7890|7891)(?:/[^\s"'<>]*)?""", RegexOption.IGNORE_CASE)
+    private val ipv4HostRegex = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
 
     suspend fun discoverNodes(
         seedNodeUrls: List<String>,
@@ -52,12 +62,12 @@ class NemScanNodeFetcher {
     ): List<DiscoveredNode> = withContext(Dispatchers.IO) {
         val discovered = linkedMapOf<String, DiscoveredNode>()
 
-        // 1) Try nemscan.io endpoints (JSON API or embedded URLs in HTML)
-        for (endpoint in nemscanEndpoints) {
+        // 1) Primary live JSON directory powering nemscan.io (Mainnet only)
+        if (network.equals("MAINNET", ignoreCase = true)) {
             runCatching {
                 val req = Request.Builder()
-                    .url(endpoint)
-                    .header("Accept", "application/json,text/html;q=0.9")
+                    .url(nodeWatchMainnetEndpoint)
+                    .header("Accept", "application/json")
                     .header("User-Agent", "XemVault-Android/1.0")
                     .get()
                     .build()
@@ -65,16 +75,41 @@ class NemScanNodeFetcher {
                     if (!resp.isSuccessful) return@use
                     val body = resp.body?.string().orEmpty()
                     if (body.isBlank()) return@use
-                    extractNodesFromText(body, network, source = "nemscan.io")
+                    extractNodesFromNodeWatchJson(body, network)
                         .forEach { node ->
-                            discovered.putIfAbsent(node.url, node)
+                            if (discovered.size < maxNodes) {
+                                discovered.putIfAbsent(node.url, node)
+                            }
                         }
                 }
             }
-            if (discovered.size >= maxNodes) break
         }
 
-        // 2) Live native NIS1 peer-list discovery (exact backend used by explorers like nemscan.io)
+        // 2) Try nemscan.io endpoints (JSON API or embedded URLs in HTML)
+        if (discovered.size < maxNodes) {
+            for (endpoint in nemscanEndpoints) {
+                runCatching {
+                    val req = Request.Builder()
+                        .url(endpoint)
+                        .header("Accept", "application/json,text/html;q=0.9")
+                        .header("User-Agent", "XemVault-Android/1.0")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use
+                        val body = resp.body?.string().orEmpty()
+                        if (body.isBlank()) return@use
+                        extractNodesFromText(body, network, source = "nemscan.io")
+                            .forEach { node ->
+                                discovered.putIfAbsent(node.url, node)
+                            }
+                    }
+                }
+                if (discovered.size >= maxNodes) break
+            }
+        }
+
+        // 3) Live native NIS1 peer-list discovery (works for both Mainnet and Testnet)
         if (discovered.size < maxNodes) {
             for (seedUrl in seedNodeUrls.distinct().take(4)) {
                 if (discovered.size >= maxNodes) break
@@ -100,6 +135,69 @@ class NemScanNodeFetcher {
 
         // Prioritize HTTPS endpoints first
         discovered.values.sortedByDescending { it.isTls }.take(maxNodes)
+    }
+
+    /**
+     * Parses live JSON array from https://nodewatch.symbol.tools/api/nem/nodes
+     * (the crawler powering nemscan.io), preferring highest-block nodes and
+     * proposing HTTPS:7891 siblings for domain hosts.
+     */
+    fun extractNodesFromNodeWatchJson(
+        rawJson: String,
+        network: String = "MAINNET",
+    ): List<DiscoveredNode> {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("[")) return emptyList()
+        val parsed = runCatching { listAdapter.fromJson(trimmed) }.getOrNull() ?: return emptyList()
+
+        data class RawEntry(val endpoint: String, val name: String, val height: Long)
+        val entries = parsed.mapNotNull { obj ->
+            val endpoint = (obj["endpoint"] as? String)?.trim().orEmpty()
+            if (endpoint.isBlank()) return@mapNotNull null
+            val name = (obj["name"] as? String)?.trim().orEmpty()
+            val height = (obj["height"] as? Number)?.toLong() ?: 0L
+            RawEntry(endpoint = endpoint, name = name, height = height)
+        }.sortedByDescending { it.height }
+
+        val result = linkedMapOf<String, DiscoveredNode>()
+        for (entry in entries) {
+            val validated = NemAddressValidator.validateNodeUrl(entry.endpoint).getOrNull() ?: continue
+            val isTls = NemAddressValidator.isSecureHttps(validated)
+            val host = validated.removePrefix("https://").removePrefix("http://").substringBefore(':').substringBefore('/')
+            val lowerHost = host.lowercase(Locale.US)
+            if (lowerHost == "localhost" || lowerHost == "0.0.0.0" || lowerHost == "::1" || lowerHost.startsWith("127.")) {
+                continue
+            }
+            val displayName = entry.name.ifBlank { host }.take(32)
+            // Propose HTTPS:7891 first for domain hosts (TLS certs are issued for hostnames, not raw IPs)
+            if (!isTls && !ipv4HostRegex.matches(host)) {
+                NemAddressValidator.validateNodeUrl("https://$host:7891").getOrNull()?.let { tlsUrl ->
+                    result.putIfAbsent(
+                        tlsUrl,
+                        DiscoveredNode(
+                            url = tlsUrl,
+                            name = "${displayName.take(26)} (SSL)",
+                            region = "nemscan.io • TLS",
+                            network = network,
+                            isTls = true,
+                            source = "nodewatch",
+                        )
+                    )
+                }
+            }
+            result.putIfAbsent(
+                validated,
+                DiscoveredNode(
+                    url = validated,
+                    name = displayName,
+                    region = "nemscan.io • Live",
+                    network = network,
+                    isTls = isTls,
+                    source = "nodewatch",
+                )
+            )
+        }
+        return result.values.toList()
     }
 
     /**
@@ -195,8 +293,8 @@ class NemScanNodeFetcher {
                         )
                     }
 
-                    // Also propose HTTPS:7891 sibling for HTTP:7890 nodes so probing can upgrade to TLS when supported
-                    if (scheme == "http" && safePort == 7890) {
+                    // Also propose HTTPS:7891 sibling for HTTP:7890 domain nodes so probing can upgrade to TLS when supported
+                    if (scheme == "http" && safePort == 7890 && !ipv4HostRegex.matches(host)) {
                         NemAddressValidator.validateNodeUrl("https://$host:7891").getOrNull()?.let { tlsUrl ->
                             result.putIfAbsent(
                                 tlsUrl,
