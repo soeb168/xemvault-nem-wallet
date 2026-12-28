@@ -903,7 +903,7 @@ private fun CreateNewWalletStep(
             )
             OutlinedButton(
                 onClick = {
-                    copyToClipboard(context, "Private Key NEM", generated.privateKeyHex)
+                    copyToClipboard(context, "Private Key NEM", generated.privateKeyHex, sensitive = true)
                     onNotify("Private key disalin — simpan di tempat offline yang aman!")
                 },
                 modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),

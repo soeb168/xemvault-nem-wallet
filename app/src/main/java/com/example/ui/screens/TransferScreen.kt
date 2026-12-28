@@ -87,7 +87,7 @@ import com.example.ui.theme.StatusError
 fun TransferScreen(
     uiState: XemUiState,
     initialTab: Int,
-    onBroadcastSignedTx: (dataHex: String, sigHex: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onSendXem: (recipient: String, amountMicro: Long, message: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onNavigateToNodes: () -> Unit,
@@ -167,7 +167,7 @@ fun TransferScreen(
                         uiState = uiState,
                         onSaveContact = onSaveContact,
                         onDeleteContact = onDeleteContact,
-                        onBroadcastSignedTx = onBroadcastSignedTx,
+                        onSendXem = onSendXem,
                         onNotify = onNotify,
                     )
                 }
@@ -197,7 +197,7 @@ private fun SegmentedTransferTabs(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(modifier = Modifier.padding(4.dp)) {
-            listOf(0 to "Kirim / Announce", 1 to "Terima QR").forEach { (idx, title) ->
+            listOf(0 to "Kirim", 1 to "Terima QR").forEach { (idx, title) ->
                 val active = selectedTab == idx
                 Surface(
                     modifier = Modifier
@@ -228,16 +228,15 @@ private fun SendAndAnnounceSection(
     uiState: XemUiState,
     onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onDeleteContact: (Long) -> Unit,
-    onBroadcastSignedTx: (dataHex: String, sigHex: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onSendXem: (recipient: String, amountMicro: Long, message: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onNotify: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = uiState.preferences
+    val activeWallet = uiState.activeWallet
     var recipient by remember { mutableStateOf("") }
     var amountStr by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    var signedDataHex by remember { mutableStateOf("") }
-    var signatureHex by remember { mutableStateOf("") }
     var showConfirmSheet by remember { mutableStateOf(false) }
     var showCoffeeSheet by remember { mutableStateOf(false) }
     var showContactsSheet by remember { mutableStateOf(false) }
@@ -257,14 +256,18 @@ private fun SendAndAnnounceSection(
     val amountMicro = NemAddressValidator.parseXemToMicro(amountStr) ?: 0L
     val nisFeeMicro = if (amountMicro > 0L) NemAddressValidator.calculateNis1FeeMicro(amountMicro, message) else 0L
     val totalMicro = amountMicro + nisFeeMicro
+    val walletHasKey = activeWallet?.hasEncryptedKey == true
+    val availableMicro = activeWallet?.balanceMicro ?: 0L
+    val hasEnoughBalance = activeWallet != null && (totalMicro <= availableMicro)
 
-    val readyToBroadcast = NemAddressValidator.isValidHexPayload(signedDataHex) &&
-        NemAddressValidator.isValidHexPayload(signatureHex)
+    val readyToSend = recipient.isNotBlank() &&
+        addrValid &&
+        amountMicro > 0L &&
+        activeWallet != null &&
+        walletHasKey &&
+        hasEnoughBalance
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Voluntary Traktir Kopi banner replacing mandatory Service Fee
-        CoffeeSupportBannerCard(onClick = { showCoffeeSheet = true })
-
         VaultCard {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -389,6 +392,70 @@ private fun SendAndAnnounceSection(
                     }
                 }
 
+                if (activeWallet != null) {
+                    Text(
+                        text = "Saldo tersedia: ${NemAddressValidator.formatMicroXem(availableMicro, 6, true)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (amountMicro > 0L && !hasEnoughBalance) StatusError else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (activeWallet == null) {
+                    Text(
+                        text = "Tambahkan atau pilih wallet terlebih dahulu untuk mengirim XEM.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NemGold,
+                    )
+                } else if (!walletHasKey) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = NemGold,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Wallet ini mode pantau (watch-only). Impor private key atau recovery phrase agar bisa mengirim XEM langsung.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NemGold,
+                        )
+                    }
+                } else if (amountMicro > 0L && !hasEnoughBalance) {
+                    Text(
+                        text = "Saldo tidak cukup untuk jumlah dan biaya jaringan NIS1.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusError,
+                    )
+                }
+
+                Button(
+                    onClick = { showConfirmSheet = true },
+                    enabled = readyToSend && !uiState.isBroadcasting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .testTag("send_tx_btn"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    if (uiState.isBroadcasting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Kirim XEM")
+                    }
+                }
+
                 if (recipient.isNotBlank() && addrValid && amountMicro > 0L) {
                     OutlinedButton(
                         onClick = {
@@ -414,75 +481,8 @@ private fun SendAndAnnounceSection(
             }
         }
 
-        // Real /transaction/announce endpoint for signed hex payloads
-        VaultCard(borderColor = NemGold.copy(alpha = 0.35f)) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = NemGold, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "Siarkan Transaksi Bertanda Tangan",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                Text(
-                    text = "Demi keamanan kriptografi, penandatanganan Ed25519-Keccak NIS1 dilakukan di wallet hardware/offline (mis. NEM Desktop/NanoWallet). Tempel hex `data` dan `signature` Anda di bawah untuk broadcast nyata ke endpoint /transaction/announce.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                OutlinedTextField(
-                    value = signedDataHex,
-                    onValueChange = { signedDataHex = it },
-                    label = { Text("Transaction Data (Hex)") },
-                    placeholder = { Text("01010000...") },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth().testTag("tx_data_hex_input"),
-                )
-
-                OutlinedTextField(
-                    value = signatureHex,
-                    onValueChange = { signatureHex = it },
-                    label = { Text("Signature (Hex)") },
-                    placeholder = { Text("128 karakter hex signature Ed25519-Keccak") },
-                    minLines = 2,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth().testTag("tx_sig_hex_input"),
-                )
-
-                Button(
-                    onClick = { showConfirmSheet = true },
-                    enabled = readyToBroadcast && !uiState.isBroadcasting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 52.dp)
-                        .testTag("broadcast_tx_btn"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                ) {
-                    if (uiState.isBroadcasting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Tinjau & Kirim ke Node Aktif")
-                    }
-                }
-            }
-        }
+        // Voluntary Traktir Kopi banner placed at the bottom of the Send menu
+        CoffeeSupportBannerCard(onClick = { showCoffeeSheet = true })
     }
 
     if (showContactsSheet) {
@@ -542,7 +542,7 @@ private fun SendAndAnnounceSection(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "Konfirmasi Siaran Transaksi",
+                    text = "Konfirmasi Kirim XEM",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -555,15 +555,28 @@ private fun SendAndAnnounceSection(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FeeRow("Node Tujuan", uiState.activeNode?.name ?: "—", MaterialTheme.colorScheme.primary)
-                        FeeRow("Protokol", if (uiState.activeNode?.isTls == true) "HTTPS (TLS)" else "HTTP (Non-TLS)", NemGold)
-                        FeeRow("Panjang Data", "${signedDataHex.trim().length / 2} byte", MaterialTheme.colorScheme.onSurface)
-                        FeeRow("Panjang Signature", "${signatureHex.trim().length / 2} byte", MaterialTheme.colorScheme.onSurface)
+                        FeeRow(
+                            "Penerima",
+                            matchingContact?.name ?: NemAddressValidator.shortenAddress(normalizedRecipient),
+                            MaterialTheme.colorScheme.onSurface,
+                        )
+                        FeeRow("Nominal", NemAddressValidator.formatMicroXem(amountMicro, 6, true), MaterialTheme.colorScheme.onSurface)
+                        FeeRow("Biaya Jaringan NIS1", NemAddressValidator.formatMicroXem(nisFeeMicro, 6, true), NemCyan)
                         FeeRow("Fee Layanan Aplikasi", "Gratis (0 XEM)", MaterialTheme.colorScheme.primary)
+                        FeeRow("Total Debet", NemAddressValidator.formatMicroXem(totalMicro, 6, true), MaterialTheme.colorScheme.primary)
+                        if (message.isNotBlank()) {
+                            FeeRow("Pesan", message.take(28), MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        FeeRow("Node Tujuan", uiState.activeNode?.name ?: "—", MaterialTheme.colorScheme.primary)
+                        FeeRow(
+                            "Protokol",
+                            if (uiState.activeNode?.isTls == true) "HTTPS (TLS)" else "HTTP (Non-TLS)",
+                            if (uiState.activeNode?.isTls == true) NemTeal else NemGold,
+                        )
                     }
                 }
                 Text(
-                    text = "Transaksi blockchain tidak dapat dibatalkan setelah diterima oleh jaringan NEM NIS1.",
+                    text = "Transaksi ditandatangani secara lokal dengan Android Keystore dan tidak dapat dibatalkan setelah diterima oleh jaringan NEM NIS1.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusError,
                 )
@@ -580,20 +593,21 @@ private fun SendAndAnnounceSection(
                     Button(
                         onClick = {
                             showConfirmSheet = false
-                            onBroadcastSignedTx(signedDataHex, signatureHex) { ok, _ ->
+                            onSendXem(normalizedRecipient, amountMicro, message) { ok, _ ->
                                 if (ok) {
-                                    signedDataHex = ""
-                                    signatureHex = ""
+                                    recipient = ""
+                                    amountStr = ""
+                                    message = ""
                                 }
                             }
                         },
-                        modifier = Modifier.weight(1.5f).defaultMinSize(minHeight = 48.dp),
+                        modifier = Modifier.weight(1.5f).defaultMinSize(minHeight = 48.dp).testTag("confirm_send_tx_btn"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
                     ) {
-                        Text("Konfirmasi Broadcast")
+                        Text("Kirim Sekarang")
                     }
                 }
             }

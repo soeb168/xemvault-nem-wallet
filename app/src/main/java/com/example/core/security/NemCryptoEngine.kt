@@ -3,6 +3,8 @@ package com.example.core.security
 import org.bouncycastle.crypto.digests.KeccakDigest
 import org.bouncycastle.crypto.digests.RIPEMD160Digest
 import java.math.BigInteger
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.SecureRandom
 import java.util.Locale
 
@@ -11,6 +13,15 @@ data class GeneratedNemWallet(
     val privateKeyHex: String,
     val publicKeyHex: String,
     val address: String,
+)
+
+data class SignedNemTransaction(
+    val dataHex: String,
+    val signatureHex: String,
+    val publicKeyHex: String,
+    val feeMicro: Long,
+    val nemTimestamp: Long,
+    val deadline: Long,
 )
 
 /**
@@ -24,14 +35,18 @@ object NemCryptoEngine {
     private const val BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
     private const val MAINNET_VERSION: Byte = 0x68
     private const val TESTNET_VERSION: Byte = 0x98.toByte()
+    private const val TX_TYPE_TRANSFER = 0x0101 // 257
 
     // RFC 8032 Ed25519 field & curve constants
     private val P = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19))
+    private val L = BigInteger.ONE.shiftLeft(252)
+        .add(BigInteger("27742317777372353535851937790883648493"))
     private val D = BigInteger("-121665")
         .multiply(BigInteger("121666").modInverse(P))
         .mod(P)
     private val BY = BigInteger.valueOf(4).multiply(BigInteger.valueOf(5).modInverse(P)).mod(P)
     private val BX = BigInteger("15112221349535400772501151409588531511454012693041857206046113283949847762202")
+    private val SQRT_M1 = BigInteger.valueOf(2).modPow(P.subtract(BigInteger.ONE).divide(BigInteger.valueOf(4)), P)
     private val TWO = BigInteger.valueOf(2)
 
     private val secureRandom = SecureRandom()
@@ -173,6 +188,206 @@ object NemCryptoEngine {
         val out = ByteArray(32)
         digest.update(input, 0, input.size)
         digest.doFinal(out, 0)
+        return out
+    }
+
+    fun keccak512(input: ByteArray): ByteArray {
+        val digest = KeccakDigest(512)
+        val out = ByteArray(64)
+        digest.update(input, 0, input.size)
+        digest.doFinal(out, 0)
+        return out
+    }
+
+    /**
+     * Serializes a NEM NIS1 Transfer Transaction (type 0x0101, version 1) in little-endian
+     * binary format and signs it with NEM's Ed25519-Keccak scheme.
+     */
+    fun buildAndSignTransfer(
+        privateKeyHex: String,
+        network: NemNetwork,
+        recipientAddress: String,
+        amountMicro: Long,
+        plainMessage: String,
+        feeMicro: Long,
+        nemTimestamp: Long,
+        deadlineSeconds: Long = 3600L,
+    ): Result<SignedNemTransaction> = runCatching {
+        val cleanRecipient = NemAddressValidator.normalizeAddress(recipientAddress)
+        require(NemAddressValidator.isValidAddress(cleanRecipient, network)) {
+            "Alamat penerima tidak valid untuk jaringan ${network.label}"
+        }
+        require(amountMicro > 0L) { "Jumlah XEM harus lebih dari 0" }
+        require(feeMicro > 0L) { "Biaya jaringan tidak valid" }
+
+        val messageBytes = plainMessage.toByteArray(Charsets.UTF_8)
+        require(messageBytes.size <= 1024) { "Pesan transaksi maksimal 1024 byte" }
+
+        val privBytes = hexToBytes(privateKeyHex.trim())
+        try {
+            require(privBytes.size == 32) { "Private key harus 32 byte" }
+            val wallet = deriveFromPrivateKeyBytes(privBytes, network)
+            val pubBytes = hexToBytes(wallet.publicKeyHex)
+            val recipientBytes = cleanRecipient.toByteArray(Charsets.US_ASCII)
+            require(recipientBytes.size == 40) { "Panjang alamat penerima harus 40 byte" }
+
+            val version = if (network == NemNetwork.MAINNET) 0x68000001 else 0x98000001.toInt()
+            val deadline = nemTimestamp + deadlineSeconds.coerceIn(60L, 86_400L)
+            val msgFieldLen = if (messageBytes.isEmpty()) 0 else 4 + 4 + messageBytes.size
+
+            // Total byte size: type(4)+version(4)+ts(4)+signerLen(4)+signer(32)+fee(8)+deadline(4)+recipLen(4)+recip(40)+amount(8)+msgFieldLen(4)+msgPayload
+            val totalSize = 4 + 4 + 4 + 4 + 32 + 8 + 4 + 4 + 40 + 8 + 4 + msgFieldLen
+            val buf = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(TX_TYPE_TRANSFER)
+            buf.putInt(version)
+            buf.putInt(nemTimestamp.toInt())
+            buf.putInt(32)
+            buf.put(pubBytes)
+            buf.putLong(feeMicro)
+            buf.putInt(deadline.toInt())
+            buf.putInt(40)
+            buf.put(recipientBytes)
+            buf.putLong(amountMicro)
+            buf.putInt(msgFieldLen)
+            if (messageBytes.isNotEmpty()) {
+                buf.putInt(1) // plain unencrypted message
+                buf.putInt(messageBytes.size)
+                buf.put(messageBytes)
+            }
+
+            val txData = buf.array()
+            val sig = signWithKeyBytes(privBytes, pubBytes, txData)
+            SignedNemTransaction(
+                dataHex = bytesToHex(txData),
+                signatureHex = bytesToHex(sig),
+                publicKeyHex = wallet.publicKeyHex,
+                feeMicro = feeMicro,
+                nemTimestamp = nemTimestamp,
+                deadline = deadline,
+            )
+        } finally {
+            privBytes.fill(0)
+        }
+    }
+
+    /**
+     * Produces a 64-byte NEM NIS1 Ed25519-Keccak signature over [message].
+     */
+    private fun signWithKeyBytes(privBytes: ByteArray, pubBytes: ByteArray, message: ByteArray): ByteArray {
+        val reversed = privBytes.reversedArray()
+        val h = keccak512(reversed)
+        reversed.fill(0)
+
+        val aBytes = h.copyOfRange(0, 32)
+        aBytes[0] = (aBytes[0].toInt() and 0xF8).toByte()
+        aBytes[31] = ((aBytes[31].toInt() and 0x3F) or 0x40).toByte()
+        val a = BigInteger(1, aBytes.reversedArray())
+        aBytes.fill(0)
+
+        val prefix = h.copyOfRange(32, 64)
+        h.fill(0)
+
+        val rInput = ByteArray(prefix.size + message.size)
+        System.arraycopy(prefix, 0, rInput, 0, prefix.size)
+        System.arraycopy(message, 0, rInput, prefix.size, message.size)
+        prefix.fill(0)
+
+        val rHash = keccak512(rInput)
+        rInput.fill(0)
+        val r = BigInteger(1, rHash.reversedArray()).mod(L)
+        rHash.fill(0)
+
+        val rEncoded = ed25519EncodePublicKey(ed25519ScalarMultBase(r))
+
+        val kInput = ByteArray(32 + 32 + message.size)
+        System.arraycopy(rEncoded, 0, kInput, 0, 32)
+        System.arraycopy(pubBytes, 0, kInput, 32, 32)
+        System.arraycopy(message, 0, kInput, 64, message.size)
+        val kHash = keccak512(kInput)
+        val k = BigInteger(1, kHash.reversedArray()).mod(L)
+
+        val s = r.add(k.multiply(a)).mod(L)
+        val sEncoded = bigIntToLittleEndian32(s)
+
+        val sig = ByteArray(64)
+        System.arraycopy(rEncoded, 0, sig, 0, 32)
+        System.arraycopy(sEncoded, 0, sig, 32, 32)
+        return sig
+    }
+
+    /**
+     * Verifies a 64-byte NEM NIS1 Ed25519-Keccak signature against [publicKeyBytes] and [message].
+     */
+    fun verifyNemSignature(publicKeyBytes: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
+        if (publicKeyBytes.size != 32 || signature.size != 64) return false
+        val rBytes = signature.copyOfRange(0, 32)
+        val sBytes = signature.copyOfRange(32, 64)
+        val s = BigInteger(1, sBytes.reversedArray())
+        if (s.signum() < 0 || s >= L) return false
+
+        val aPoint = ed25519DecodePoint(publicKeyBytes) ?: return false
+        val rPoint = ed25519DecodePoint(rBytes) ?: return false
+
+        val kInput = ByteArray(32 + 32 + message.size)
+        System.arraycopy(rBytes, 0, kInput, 0, 32)
+        System.arraycopy(publicKeyBytes, 0, kInput, 32, 32)
+        System.arraycopy(message, 0, kInput, 64, message.size)
+        val k = BigInteger(1, keccak512(kInput).reversedArray()).mod(L)
+
+        val lhs = ed25519EncodePublicKey(ed25519ScalarMultBase(s))
+        val rhs = ed25519EncodePublicKey(pointAdd(rPoint, ed25519ScalarMult(aPoint, k)))
+        return lhs.contentEquals(rhs)
+    }
+
+    private fun ed25519ScalarMult(point: ExtPoint, scalar: BigInteger): ExtPoint {
+        var result = ExtPoint(BigInteger.ZERO, BigInteger.ONE, BigInteger.ONE, BigInteger.ZERO)
+        var addend = point
+        var k = scalar
+        while (k.signum() > 0) {
+            if (k.testBit(0)) result = pointAdd(result, addend)
+            addend = pointAdd(addend, addend)
+            k = k.shiftRight(1)
+        }
+        return result
+    }
+
+    private fun ed25519DecodePoint(encoded: ByteArray): ExtPoint? {
+        if (encoded.size != 32) return null
+        val yCopy = encoded.copyOf()
+        val xSign = (yCopy[31].toInt() ushr 7) and 1
+        yCopy[31] = (yCopy[31].toInt() and 0x7F).toByte()
+        val y = BigInteger(1, yCopy.reversedArray())
+        if (y >= P) return null
+
+        val y2 = y.multiply(y).mod(P)
+        val u = y2.subtract(BigInteger.ONE).mod(P)
+        val v = D.multiply(y2).add(BigInteger.ONE).mod(P)
+        val v3 = v.pow(3).mod(P)
+        val v7 = v3.multiply(v3).multiply(v).mod(P)
+        val exp = P.subtract(BigInteger.valueOf(5)).divide(BigInteger.valueOf(8))
+        var x = u.multiply(v3).multiply(u.multiply(v7).modPow(exp, P)).mod(P)
+        val check = v.multiply(x).multiply(x).mod(P)
+        if (check != u) {
+            if (check == u.negate().mod(P)) {
+                x = x.multiply(SQRT_M1).mod(P)
+            } else {
+                return null
+            }
+        }
+        if (x.signum() == 0 && xSign == 1) return null
+        if ((if (x.testBit(0)) 1 else 0) != xSign) {
+            x = P.subtract(x)
+        }
+        return ExtPoint(x, y, BigInteger.ONE, x.multiply(y).mod(P))
+    }
+
+    private fun bigIntToLittleEndian32(value: BigInteger): ByteArray {
+        val out = ByteArray(32)
+        val be = value.toByteArray()
+        for (i in 0 until 32) {
+            val srcIdx = be.size - 1 - i
+            out[i] = if (srcIdx >= 0) be[srcIdx] else 0
+        }
         return out
     }
 

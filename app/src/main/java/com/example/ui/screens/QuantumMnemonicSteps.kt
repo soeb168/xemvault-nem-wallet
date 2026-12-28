@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,10 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
@@ -37,6 +43,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,9 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -322,7 +334,7 @@ fun CreateQuantumMnemonicStep(
 
                     OutlinedButton(
                         onClick = {
-                            copyToClipboard(context, "Frasa BIP-39", seedWords.joinToString(" "))
+                            copyToClipboard(context, "Frasa BIP-39", seedWords.joinToString(" "), sensitive = true)
                             onNotify("Frasa kata disalin — segera tulis di kertas offline & hapus clipboard!")
                         },
                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
@@ -435,13 +447,38 @@ fun RestoreFromMnemonicStep(
         setError: (String) -> Unit,
     ) -> Unit,
 ) {
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     var label by remember { mutableStateOf("") }
-    var phraseInput by remember { mutableStateOf("") }
+    var wordCount by remember { mutableIntStateOf(24) }
+    val wordInputs = remember { mutableStateListOf<String>().apply { repeat(24) { add("") } } }
     var passphrase by remember { mutableStateOf("") }
     var showPassphrase by remember { mutableStateOf(false) }
     var network by remember { mutableStateOf(NemNetwork.MAINNET) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<MnemonicWalletResult?>(null) }
+
+    val filledCount = (0 until wordCount).count { wordInputs[it].isNotBlank() }
+    val combinedPhrase = (0 until wordCount).joinToString(" ") { wordInputs[it].trim().lowercase() }
+
+    fun applyPastedPhrase(raw: String, startIndex: Int = 0) {
+        val tokens = raw.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return
+        val targetStart = if (tokens.size >= 12) 0 else startIndex
+        if (tokens.size > 12) {
+            wordCount = 24
+        } else if (tokens.size == 12 && startIndex == 0) {
+            wordCount = 12
+        }
+        tokens.forEachIndexed { offset, token ->
+            val idx = targetStart + offset
+            if (idx < 24) {
+                wordInputs[idx] = token
+            }
+        }
+        preview = null
+        errorMsg = null
+    }
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         IconButton(onClick = onBack) {
@@ -474,19 +511,124 @@ fun RestoreFromMnemonicStep(
         }
     }
 
-    OutlinedTextField(
-        value = phraseInput,
-        onValueChange = {
-            phraseInput = it
-            preview = null
-            errorMsg = null
-        },
-        label = { Text("Frasa Kata BIP-39 (12 atau 24 kata)") },
-        placeholder = { Text("kata1 kata2 kata3 …") },
-        minLines = 3,
-        maxLines = 5,
-        modifier = Modifier.fillMaxWidth().testTag("restore_mnemonic_input"),
-    )
+    // Word count toggle (12 vs 24 kata)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOf(12, 24).forEach { count ->
+            FilterChip(
+                selected = wordCount == count,
+                onClick = {
+                    wordCount = count
+                    preview = null
+                    errorMsg = null
+                },
+                label = { Text("$count Kata") },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("restore_count_${count}_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = NemTeal.copy(alpha = 0.22f),
+                    selectedLabelColor = NemTeal,
+                ),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "$filledCount/$wordCount",
+            style = MonoDataText,
+            color = if (filledCount == wordCount) NemTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedButton(
+            onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clipText = cm?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                if (clipText.isBlank()) {
+                    errorMsg = "Clipboard kosong."
+                } else {
+                    applyPastedPhrase(clipText, startIndex = 0)
+                }
+            },
+            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("restore_paste_all_btn"),
+            border = BorderStroke(1.dp, NemTeal.copy(alpha = 0.55f)),
+        ) {
+            Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Tempel Frasa")
+        }
+        OutlinedButton(
+            onClick = {
+                for (i in 0 until 24) wordInputs[i] = ""
+                preview = null
+                errorMsg = null
+            },
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("restore_clear_words_btn"),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
+            Icon(Icons.Rounded.Clear, contentDescription = "Bersihkan semua kata", modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Bersihkan")
+        }
+    }
+
+    // Individual numbered word input boxes (2 columns)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val rows = (0 until wordCount).chunked(2)
+        rows.forEach { rowIndices ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowIndices.forEach { idx ->
+                    val isLast = idx == wordCount - 1
+                    OutlinedTextField(
+                        value = wordInputs[idx],
+                        onValueChange = { raw ->
+                            if (raw.contains(' ') || raw.contains('\n') || raw.contains('\t')) {
+                                applyPastedPhrase(raw, startIndex = idx)
+                            } else {
+                                wordInputs[idx] = raw.lowercase()
+                                preview = null
+                                errorMsg = null
+                            }
+                        },
+                        prefix = {
+                            Text(
+                                text = "${idx + 1}.",
+                                style = MonoDataText,
+                                color = NemTeal,
+                                modifier = Modifier.padding(end = 4.dp),
+                            )
+                        },
+                        placeholder = { Text("kata") },
+                        singleLine = true,
+                        textStyle = MonoDataText.copy(color = MaterialTheme.colorScheme.onSurface),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            imeAction = if (isLast) ImeAction.Done else ImeAction.Next,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Next) },
+                            onDone = { focusManager.clearFocus() },
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("restore_word_${idx + 1}"),
+                    )
+                }
+                if (rowIndices.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
 
     OutlinedTextField(
         value = passphrase,
@@ -515,13 +657,13 @@ fun RestoreFromMnemonicStep(
     if (preview == null) {
         Button(
             onClick = {
-                val res = MnemonicWalletEngine.deriveWalletFromMnemonic(phraseInput, passphrase, network)
+                val res = MnemonicWalletEngine.deriveWalletFromMnemonic(combinedPhrase, passphrase, network)
                 res.fold(
                     onSuccess = { preview = it; errorMsg = null },
                     onFailure = { err -> errorMsg = err.message ?: "Frasa kata tidak valid" },
                 )
             },
-            enabled = phraseInput.isNotBlank(),
+            enabled = filledCount == wordCount,
             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp).testTag("verify_restore_phrase_btn"),
             colors = ButtonDefaults.buttonColors(containerColor = NemTeal, contentColor = ObsidianBackground),
         ) {

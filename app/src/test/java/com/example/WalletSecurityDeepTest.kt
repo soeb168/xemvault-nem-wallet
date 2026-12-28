@@ -173,10 +173,18 @@ class WalletSecurityDeepTest {
         assertTrue(NemAddressValidator.validateExchangeUrl("https://169.254.169.254/latest/meta-data").isFailure)
         assertTrue(NemAddressValidator.validateExchangeUrl("javascript:alert(1)").isFailure)
 
-        // Custom node validator blocks metadata IP & dangerous schemes
+        // Custom node validator blocks metadata IP, loopback, private LAN & dangerous schemes
         assertTrue(NemAddressValidator.validateNodeUrl("https://hugealice3.nem.ninja:7891").isSuccess)
+        assertTrue(NemAddressValidator.validateNodeUrl("http://75.119.142.41:7890").isSuccess)
         assertTrue(NemAddressValidator.validateNodeUrl("http://169.254.169.254/latest").isFailure)
         assertTrue(NemAddressValidator.validateNodeUrl("https://metadata.google.internal").isFailure)
+        assertTrue(NemAddressValidator.validateNodeUrl("http://localhost:7890").isFailure)
+        assertTrue(NemAddressValidator.validateNodeUrl("http://127.0.0.1:7890").isFailure)
+        assertTrue(NemAddressValidator.validateNodeUrl("http://10.0.0.1:7890").isFailure)
+        assertTrue(NemAddressValidator.validateNodeUrl("http://172.16.0.5:7890").isFailure)
+        assertTrue(NemAddressValidator.validateNodeUrl("http://192.168.1.1:7890").isFailure)
+        assertTrue(NemAddressValidator.validateNodeUrl("http://[::1]:7890").isFailure)
+        assertTrue(NemAddressValidator.validateNodeUrl("http://printer.local:7890").isFailure)
         assertTrue(NemAddressValidator.validateNodeUrl("file:///etc/passwd").isFailure)
         assertTrue(NemAddressValidator.validateNodeUrl("https://node.example.com:99999").isFailure)
     }

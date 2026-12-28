@@ -46,4 +46,51 @@ class NemCryptoEngineTest {
         assertTrue(resType3 is ParsedNemQr.EncryptedPcWallet)
         assertEquals("NanoWallet", (resType3 as ParsedNemQr.EncryptedPcWallet).walletName)
     }
+
+    @Test
+    fun buildAndSignTransfer_producesValidEd25519KeccakSignature() {
+        val sender = NemCryptoEngine.generateNewWallet(NemNetwork.MAINNET)
+        val recipient = NemCryptoEngine.generateNewWallet(NemNetwork.MAINNET)
+        val fee = NemAddressValidator.calculateNis1FeeMicro(10_000_000L, "Hello NEM")
+        val signedWithMsg = NemCryptoEngine.buildAndSignTransfer(
+            privateKeyHex = sender.privateKeyHex,
+            network = NemNetwork.MAINNET,
+            recipientAddress = recipient.address,
+            amountMicro = 10_000_000L,
+            plainMessage = "Hello NEM",
+            feeMicro = fee,
+            nemTimestamp = 123_456_789L,
+        ).getOrThrow()
+
+        val pubBytes = NemCryptoEngine.hexToBytes(signedWithMsg.publicKeyHex)
+        val dataBytes = NemCryptoEngine.hexToBytes(signedWithMsg.dataHex)
+        val sigBytes = NemCryptoEngine.hexToBytes(signedWithMsg.signatureHex)
+        assertEquals(64, sigBytes.size)
+        assertTrue(NemCryptoEngine.verifyNemSignature(pubBytes, dataBytes, sigBytes))
+
+        // Mutating one byte must invalidate the signature
+        val tampered = dataBytes.copyOf()
+        tampered[0] = (tampered[0].toInt() xor 0x01).toByte()
+        assertTrue(!NemCryptoEngine.verifyNemSignature(pubBytes, tampered, sigBytes))
+
+        // Verify empty-message transfer transaction
+        val testSender = NemCryptoEngine.generateNewWallet(NemNetwork.TESTNET)
+        val testRecipient = NemCryptoEngine.generateNewWallet(NemNetwork.TESTNET)
+        val signedEmpty = NemCryptoEngine.buildAndSignTransfer(
+            privateKeyHex = testSender.privateKeyHex,
+            network = NemNetwork.TESTNET,
+            recipientAddress = testRecipient.address,
+            amountMicro = 1_000_000L,
+            plainMessage = "",
+            feeMicro = NemAddressValidator.calculateNis1FeeMicro(1_000_000L, ""),
+            nemTimestamp = 123_456_789L,
+        ).getOrThrow()
+        assertTrue(
+            NemCryptoEngine.verifyNemSignature(
+                NemCryptoEngine.hexToBytes(signedEmpty.publicKeyHex),
+                NemCryptoEngine.hexToBytes(signedEmpty.dataHex),
+                NemCryptoEngine.hexToBytes(signedEmpty.signatureHex),
+            )
+        )
+    }
 }

@@ -479,6 +479,38 @@ class XemViewModel(
         }
     }
 
+    fun sendXemTransfer(
+        recipientAddress: String,
+        amountMicro: Long,
+        plainMessage: String,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        if (broadcastingFlow.value) return
+        viewModelScope.launch {
+            broadcastingFlow.value = true
+            val result = repository.sendXemTransfer(recipientAddress, amountMicro, plainMessage)
+            broadcastingFlow.value = false
+            result.fold(
+                onSuccess = { res ->
+                    val hash = res.transactionHash?.data?.take(14).orEmpty()
+                    val ok = res.code == 1
+                    val msg = if (ok) {
+                        "XEM berhasil dikirim! Hash: $hash…"
+                    } else {
+                        "Node menolak: ${res.message ?: "Kode ${res.code}"}"
+                    }
+                    _messages.emit(msg)
+                    onResult(ok, msg)
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Gagal mengirim XEM"
+                    _messages.emit(msg)
+                    onResult(false, msg)
+                },
+            )
+        }
+    }
+
     fun addPayoutRule(
         nodeUrl: String,
         nodeName: String,

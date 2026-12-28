@@ -363,7 +363,7 @@ fun XemVaultApp(
                             VaultDestination.TRANSFER -> TransferScreen(
                                 uiState = uiState,
                                 initialTab = transferInitialTab,
-                                onBroadcastSignedTx = viewModel::broadcastSignedTransaction,
+                                onSendXem = viewModel::sendXemTransfer,
                                 onSaveContact = viewModel::saveContact,
                                 onDeleteContact = viewModel::deleteContact,
                                 onNavigateToNodes = { currentTab = VaultDestination.NODES },

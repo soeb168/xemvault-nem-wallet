@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -628,9 +629,6 @@ private fun HeroBalanceCard(
     onSwitchWallet: () -> Unit,
     onEditWalletName: () -> Unit,
 ) {
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_xem_coin_bg_1798452734989)
-    } else null
     val balanceFiat = (wallet.balanceMicro / 1_000_000.0) * unitPriceInFiat
 
     Surface(
@@ -640,13 +638,27 @@ private fun HeroBalanceCard(
         border = BorderStroke(1.dp, NemTeal.copy(alpha = 0.35f)),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            AsyncImage(
-                model = R.drawable.img_xem_coin_bg_1798452734989,
-                contentDescription = "Lambang koin XEM",
-                placeholder = previewPainter,
-                error = previewPainter,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                ObsidianBackground,
+                                SlateCard,
+                                NemTealDark.copy(alpha = 0.45f),
+                            )
+                        )
+                    )
+            )
+            Image(
+                painter = painterResource(R.drawable.img_xem_balance_logo),
+                contentDescription = "Logo NEM XEM",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+                    .size(136.dp),
             )
             Box(
                 modifier = Modifier
@@ -654,9 +666,9 @@ private fun HeroBalanceCard(
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                ObsidianBackground.copy(alpha = 0.90f),
-                                ObsidianBackground.copy(alpha = 0.55f),
-                                ObsidianBackground.copy(alpha = 0.25f),
+                                ObsidianBackground.copy(alpha = 0.88f),
+                                ObsidianBackground.copy(alpha = 0.50f),
+                                Color.Transparent,
                             )
                         )
                     )

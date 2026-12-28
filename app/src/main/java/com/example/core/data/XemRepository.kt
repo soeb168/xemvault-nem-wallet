@@ -598,6 +598,69 @@ class XemRepository(
         return nisClient.announceTransaction(activeUrl, cleanData, cleanSig)
     }
 
+    /**
+     * Builds, signs locally with the Keystore-encrypted private key, and sends a
+     * NEM NIS1 transfer transaction to the active node.
+     */
+    suspend fun sendXemTransfer(
+        recipientAddress: String,
+        amountMicro: Long,
+        plainMessage: String,
+    ): Result<NisAnnounceResponse> {
+        val wallet = walletDao.getAll().firstOrNull { it.isActive }
+            ?: return Result.failure(IllegalStateException("Belum ada wallet aktif."))
+        val network = NemNetwork.entries.firstOrNull { it.name == wallet.network }
+            ?: NemNetwork.MAINNET
+        val cleanRecipient = NemAddressValidator.normalizeAddress(recipientAddress)
+        if (!NemAddressValidator.isValidAddress(cleanRecipient, network)) {
+            return Result.failure(
+                IllegalArgumentException("Alamat tujuan ${network.label} tidak valid (40 karakter Base32).")
+            )
+        }
+        if (amountMicro <= 0L) {
+            return Result.failure(IllegalArgumentException("Jumlah XEM harus lebih dari 0."))
+        }
+        val feeMicro = NemAddressValidator.calculateNis1FeeMicro(amountMicro, plainMessage)
+        val totalDebit = amountMicro + feeMicro
+        if (wallet.balanceMicro < totalDebit) {
+            val need = NemAddressValidator.formatMicroXem(totalDebit, 6, true)
+            val have = NemAddressValidator.formatMicroXem(wallet.balanceMicro, 6, true)
+            return Result.failure(
+                IllegalStateException("Saldo tidak cukup. Butuh $need, tersedia $have.")
+            )
+        }
+        val encryptedKey = wallet.encryptedPrivateKey
+        if (!wallet.hasEncryptedKey || encryptedKey.isNullOrBlank()) {
+            return Result.failure(
+                IllegalStateException("Wallet ini hanya pantau (watch-only). Impor private key atau recovery phrase untuk mengirim langsung.")
+            )
+        }
+        val privateKeyHex = keystoreVault.decrypt(encryptedKey)
+            .getOrElse {
+                return Result.failure(IllegalStateException("Gagal membuka private key dari Android Keystore."))
+            }
+        val nemTimestamp = (System.currentTimeMillis() / 1000L) - NemAddressValidator.NEM_EPOCH_UNIX_SECONDS
+        val signed = NemCryptoEngine.buildAndSignTransfer(
+            privateKeyHex = privateKeyHex,
+            network = network,
+            recipientAddress = cleanRecipient,
+            amountMicro = amountMicro,
+            plainMessage = plainMessage,
+            feeMicro = feeMicro,
+            nemTimestamp = nemTimestamp,
+        ).getOrElse { err ->
+            return Result.failure(err)
+        }
+        val activeUrl = prefs.preferences.first().activeNodeUrl
+        val announceRes = nisClient.announceTransaction(activeUrl, signed.dataHex, signed.signatureHex)
+        announceRes.onSuccess { res ->
+            if (res.code == 1) {
+                runCatching { syncWalletWithFailover(wallet.address) }
+            }
+        }
+        return announceRes
+    }
+
     suspend fun addPayoutRule(
         nodeUrl: String,
         nodeName: String,

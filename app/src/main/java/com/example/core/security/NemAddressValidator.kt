@@ -100,9 +100,18 @@ object NemAddressValidator {
         }
         val host = uri.host
         require(!host.isNullOrBlank()) { "Hostname node tidak valid" }
-        val lowerHost = host.lowercase(Locale.US)
-        require(lowerHost != "169.254.169.254" && lowerHost != "metadata.google.internal") {
-            "Hostname metadata internal tidak diizinkan"
+        val lowerHost = host.lowercase(Locale.US).trim('[', ']')
+        require(
+            lowerHost != "169.254.169.254" &&
+                lowerHost != "metadata.google.internal" &&
+                lowerHost != "localhost" &&
+                lowerHost != "0.0.0.0" &&
+                lowerHost != "::1" &&
+                !lowerHost.endsWith(".local") &&
+                !lowerHost.endsWith(".internal") &&
+                !isPrivateOrLoopbackIpv4(lowerHost)
+        ) {
+            "Alamat jaringan internal atau loopback tidak diizinkan"
         }
         val port = uri.port
         if (port != -1) {
@@ -111,6 +120,20 @@ object NemAddressValidator {
         val path = uri.rawPath?.trimEnd('/').orEmpty()
         val portPart = if (port != -1) ":$port" else ""
         "$scheme://$host$portPart$path"
+    }
+
+    private fun isPrivateOrLoopbackIpv4(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        val (a, b) = octets[0] to octets[1]
+        return a == 127 ||
+            a == 10 ||
+            (a == 169 && b == 254) ||
+            (a == 192 && b == 168) ||
+            (a == 172 && b in 16..31) ||
+            a == 0
     }
 
     private val ALLOWED_EXCHANGE_HOSTS = setOf("api.poloniex.com", "api.gateio.ws")
