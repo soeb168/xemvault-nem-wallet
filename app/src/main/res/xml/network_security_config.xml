@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- NEM NIS1 public nodes commonly expose HTTP REST API on port 7890 alongside HTTPS on 7891.
+         The UI prominently flags non-TLS HTTP connections and defaults to HTTPS nodes whenever available. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

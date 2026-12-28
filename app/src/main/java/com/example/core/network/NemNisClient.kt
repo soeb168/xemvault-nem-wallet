@@ -1,0 +1,368 @@
+package com.example.core.network
+
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class NodeProbeResult(
+    val url: String,
+    val online: Boolean,
+    val latencyMs: Long,
+    val blockHeight: Long,
+    val nodeVersion: String,
+    val nodeIdentityName: String?,
+    val statusMessage: String,
+    val isTls: Boolean,
+)
+
+/**
+ * Lightweight, real NEM NIS1 REST client powered by OkHttp + Moshi.
+ * Dynamically targets any selected node URL with tight timeouts for fast failover.
+ * Never logs private keys, signatures, or sensitive payloads.
+ */
+class NemNisClient {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private val moshi: Moshi = Moshi.Builder()
+        .addLast(KotlinJsonAdapterFactory())
+        .build()
+
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(4_500, TimeUnit.MILLISECONDS)
+        .readTimeout(6_000, TimeUnit.MILLISECONDS)
+        .writeTimeout(6_000, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val probeClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(3_500, TimeUnit.MILLISECONDS)
+        .readTimeout(3_500, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val heartbeatAdapter = moshi.adapter(NisHeartbeatResponse::class.java)
+    private val heightAdapter = moshi.adapter(NisChainHeightResponse::class.java)
+    private val nodeInfoAdapter = moshi.adapter(NisNodeInfoResponse::class.java)
+    private val accountAdapter = moshi.adapter(NisAccountMetaDataPair::class.java)
+    private val transfersAdapter = moshi.adapter(NisTransfersResponse::class.java)
+    private val harvestsAdapter = moshi.adapter(NisHarvestsResponse::class.java)
+    private val announceReqAdapter = moshi.adapter(NisAnnounceRequest::class.java)
+    private val announceResAdapter = moshi.adapter(NisAnnounceResponse::class.java)
+    private val namespaceInfoAdapter = moshi.adapter(NisNamespaceInfo::class.java)
+    private val namespacePageAdapter = moshi.adapter(NisNamespacePageResponse::class.java)
+    private val namespaceWrappedAdapter = moshi.adapter(NisNamespacePageWrappedResponse::class.java)
+    private val ownedMosaicsAdapter = moshi.adapter(NisOwnedMosaicsResponse::class.java)
+    private val mosaicSupplyAdapter = moshi.adapter(NisMosaicSupplyResponse::class.java)
+    private val mosaicDefsAdapter = moshi.adapter(NisMosaicDefinitionsResponse::class.java)
+    private val accountFullAdapter = moshi.adapter(NisAccountFullResponse::class.java)
+    private val blockReqAdapter = moshi.adapter(NisBlockHeightRequest::class.java)
+    private val blockResAdapter = moshi.adapter(NisBlockResponse::class.java)
+    private val txMetaPairAdapter = moshi.adapter(NisTransactionMetaPair::class.java)
+    private val unconfirmedAdapter = moshi.adapter(NisUnconfirmedTxResponse::class.java)
+
+    suspend fun probeNode(baseUrl: String): NodeProbeResult = withContext(Dispatchers.IO) {
+        val cleanUrl = baseUrl.trimEnd('/')
+        val isTls = cleanUrl.startsWith("https://", ignoreCase = true)
+        val startNs = System.nanoTime()
+        try {
+            val hbReq = Request.Builder().url("$cleanUrl/heartbeat").get().build()
+            val hbBody = probeClient.newCall(hbReq).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext NodeProbeResult(
+                        url = cleanUrl,
+                        online = false,
+                        latencyMs = elapsedMs(startNs),
+                        blockHeight = 0L,
+                        nodeVersion = "—",
+                        nodeIdentityName = null,
+                        statusMessage = "HTTP ${resp.code}",
+                        isTls = isTls,
+                    )
+                }
+                resp.body?.string().orEmpty()
+            }
+            val latencyMs = elapsedMs(startNs)
+            val heartbeat = runCatching { heartbeatAdapter.fromJson(hbBody) }.getOrNull()
+            if (heartbeat == null || heartbeat.code != 1) {
+                return@withContext NodeProbeResult(
+                    url = cleanUrl,
+                    online = false,
+                    latencyMs = latencyMs,
+                    blockHeight = 0L,
+                    nodeVersion = "—",
+                    nodeIdentityName = null,
+                    statusMessage = heartbeat?.message ?: "Node tidak siap",
+                    isTls = isTls,
+                )
+            }
+
+            val height = runCatching {
+                val hReq = Request.Builder().url("$cleanUrl/chain/height").get().build()
+                probeClient.newCall(hReq).execute().use { resp ->
+                    if (!resp.isSuccessful) 0L
+                    else heightAdapter.fromJson(resp.body?.string().orEmpty())?.height ?: 0L
+                }
+            }.getOrDefault(0L)
+
+            val info = runCatching {
+                val iReq = Request.Builder().url("$cleanUrl/node/info").get().build()
+                probeClient.newCall(iReq).execute().use { resp ->
+                    if (!resp.isSuccessful) null
+                    else nodeInfoAdapter.fromJson(resp.body?.string().orEmpty())
+                }
+            }.getOrNull()
+
+            NodeProbeResult(
+                url = cleanUrl,
+                online = true,
+                latencyMs = latencyMs,
+                blockHeight = height,
+                nodeVersion = info?.metaData?.version ?: "NIS1",
+                nodeIdentityName = info?.identity?.name,
+                statusMessage = "Aktif",
+                isTls = isTls,
+            )
+        } catch (e: IOException) {
+            NodeProbeResult(
+                url = cleanUrl,
+                online = false,
+                latencyMs = elapsedMs(startNs),
+                blockHeight = 0L,
+                nodeVersion = "—",
+                nodeIdentityName = null,
+                statusMessage = e.message?.take(48) ?: "Timeout",
+                isTls = isTls,
+            )
+        } catch (e: Exception) {
+            NodeProbeResult(
+                url = cleanUrl,
+                online = false,
+                latencyMs = elapsedMs(startNs),
+                blockHeight = 0L,
+                nodeVersion = "—",
+                nodeIdentityName = null,
+                statusMessage = "Respon tidak valid",
+                isTls = isTls,
+            )
+        }
+    }
+
+    suspend fun getAccount(baseUrl: String, address: String): Result<NisAccountMetaDataPair> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = "${baseUrl.trimEnd('/')}/account/get?address=${address.trim()}"
+                val req = Request.Builder().url(url).get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} dari node")
+                    val body = resp.body?.string().orEmpty()
+                    accountAdapter.fromJson(body) ?: throw IOException("Data akun kosong")
+                }
+            }
+        }
+
+    suspend fun getTransfers(baseUrl: String, address: String): Result<List<NisTransactionMetaPair>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = "${baseUrl.trimEnd('/')}/account/transfers/all?address=${address.trim()}"
+                val req = Request.Builder().url(url).get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} dari node")
+                    val body = resp.body?.string().orEmpty()
+                    transfersAdapter.fromJson(body)?.data.orEmpty()
+                }
+            }
+        }
+
+    suspend fun getHarvests(baseUrl: String, address: String): Result<List<NisHarvestInfo>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = "${baseUrl.trimEnd('/')}/account/harvests?address=${address.trim()}"
+                val req = Request.Builder().url(url).get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} dari node")
+                    val body = resp.body?.string().orEmpty()
+                    harvestsAdapter.fromJson(body)?.data.orEmpty()
+                }
+            }
+        }
+
+    suspend fun announceTransaction(
+        baseUrl: String,
+        dataHex: String,
+        signatureHex: String,
+    ): Result<NisAnnounceResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = announceReqAdapter.toJson(NisAnnounceRequest(dataHex.trim(), signatureHex.trim()))
+            val req = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/transaction/announce")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IOException("Gagal broadcast (HTTP ${resp.code}): ${body.take(120)}")
+                }
+                announceResAdapter.fromJson(body) ?: throw IOException("Respon announce tidak valid")
+            }
+        }
+    }
+
+    /**
+     * Checks a user-configured custom payout endpoint URL via HTTP GET/HEAD.
+     * Never sends private keys or wallet secrets.
+     */
+    suspend fun pingPayoutEndpoint(endpointUrl: String): Result<Pair<Int, Long>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val startNs = System.nanoTime()
+                val req = Request.Builder().url(endpointUrl.trim()).get().build()
+                probeClient.newCall(req).execute().use { resp ->
+                    Pair(resp.code, elapsedMs(startNs))
+                }
+            }
+        }
+
+    private fun elapsedMs(startNs: Long): Long =
+        ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+
+    suspend fun lookupNamespace(baseUrl: String, fqn: String): Result<NisNamespaceInfo?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val safe = java.net.URLEncoder.encode(fqn.trim().lowercase(), "UTF-8")
+                val req = Request.Builder().url("${baseUrl.trimEnd('/')}/namespace?namespace=$safe").get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.code == 404) return@use null
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isBlank() || body == "{}") null else namespaceInfoAdapter.fromJson(body)
+                }
+            }
+        }
+
+    suspend fun getAccountNamespaces(baseUrl: String, address: String): Result<List<NisNamespaceInfo>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/account/namespace/page?address=${address.trim()}")
+                    .get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    val body = resp.body?.string().orEmpty()
+                    // NIS1 nodes return either flat list or meta-wrapped list depending on version
+                    val wrapped = runCatching { namespaceWrappedAdapter.fromJson(body)?.data }.getOrNull()
+                    if (!wrapped.isNullOrEmpty() && wrapped.any { it.namespace != null }) {
+                        wrapped.mapNotNull { it.namespace }
+                    } else {
+                        namespacePageAdapter.fromJson(body)?.data.orEmpty()
+                    }
+                }
+            }
+        }
+
+    suspend fun getOwnedMosaics(baseUrl: String, address: String): Result<List<NisMosaicAttachment>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/account/mosaic/owned?address=${address.trim()}")
+                    .get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    ownedMosaicsAdapter.fromJson(resp.body?.string().orEmpty())?.data.orEmpty()
+                }
+            }
+        }
+
+    suspend fun getMosaicSupply(baseUrl: String, namespaceId: String, name: String): Result<NisMosaicSupplyResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val ns = java.net.URLEncoder.encode(namespaceId.trim().lowercase(), "UTF-8")
+                val nm = java.net.URLEncoder.encode(name.trim().lowercase(), "UTF-8")
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/mosaic/supply?mosaicId.namespaceId=$ns&mosaicId.name=$nm")
+                    .get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    mosaicSupplyAdapter.fromJson(resp.body?.string().orEmpty())
+                        ?: throw IOException("Data supply kosong")
+                }
+            }
+        }
+
+    suspend fun getAccountMosaicDefinitions(baseUrl: String, address: String): Result<List<NisMosaicDef>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/account/mosaic/definition/page?address=${address.trim()}")
+                    .get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    mosaicDefsAdapter.fromJson(resp.body?.string().orEmpty())?.data
+                        ?.mapNotNull { it.mosaic }.orEmpty()
+                }
+            }
+        }
+
+    suspend fun getAccountFull(baseUrl: String, address: String): Result<NisAccountFullResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/account/get?address=${address.trim()}")
+                    .get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    accountFullAdapter.fromJson(resp.body?.string().orEmpty())
+                        ?: throw IOException("Data akun kosong")
+                }
+            }
+        }
+
+    suspend fun getUnconfirmedTransactions(baseUrl: String, address: String): Result<List<NisUnconfirmedMetaPair>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/account/unconfirmedTransactions?address=${address.trim()}")
+                    .get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    unconfirmedAdapter.fromJson(resp.body?.string().orEmpty())?.data.orEmpty()
+                }
+            }
+        }
+
+    suspend fun getBlockAtHeight(baseUrl: String, height: Long): Result<NisBlockResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = blockReqAdapter.toJson(NisBlockHeightRequest(height))
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/block/at/public")
+                    .post(payload.toRequestBody(jsonMediaType))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    blockResAdapter.fromJson(resp.body?.string().orEmpty())
+                        ?: throw IOException("Blok tidak ditemukan")
+                }
+            }
+        }
+
+    suspend fun getTransactionByHash(baseUrl: String, hash: String): Result<NisTransactionMetaPair> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val safe = java.net.URLEncoder.encode(hash.trim(), "UTF-8")
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/transaction/get?hash=$safe")
+                    .get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    txMetaPairAdapter.fromJson(resp.body?.string().orEmpty())
+                        ?: throw IOException("Transaksi tidak ditemukan")
+                }
+            }
+        }
+}

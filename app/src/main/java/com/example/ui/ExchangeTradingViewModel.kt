@@ -1,0 +1,252 @@
+package com.example.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.core.data.PreferencesStore
+import com.example.core.network.ExchangeBalance
+import com.example.core.network.ExchangeCredentials
+import com.example.core.network.ExchangeId
+import com.example.core.network.ExchangeOrder
+import com.example.core.network.ExchangeOrderBook
+import com.example.core.network.ExchangeTicker
+import com.example.core.network.ExchangeTradingClient
+import com.example.core.security.KeystoreVault
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class TradingUiState(
+    val selectedExchange: ExchangeId = ExchangeId.POLONIEX,
+    val selectedSymbol: String = "XEM_USDT",
+    val ticker: ExchangeTicker? = null,
+    val orderBook: ExchangeOrderBook? = null,
+    val balances: List<ExchangeBalance> = emptyList(),
+    val openOrders: List<ExchangeOrder> = emptyList(),
+    val isPoloniexConnected: Boolean = false,
+    val isGateIoConnected: Boolean = false,
+    val isLoadingMarket: Boolean = false,
+    val isLoadingAccount: Boolean = false,
+    val isSubmittingOrder: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+) {
+    val isCurrentExchangeConnected: Boolean
+        get() = if (selectedExchange == ExchangeId.POLONIEX) isPoloniexConnected else isGateIoConnected
+}
+
+class ExchangeTradingViewModel(
+    private val tradingClient: ExchangeTradingClient,
+    private val prefs: PreferencesStore,
+    private val keystoreVault: KeystoreVault,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(TradingUiState())
+    val uiState: StateFlow<TradingUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            prefs.preferences.collect { p ->
+                _uiState.update {
+                    it.copy(
+                        isPoloniexConnected = p.poloniexApiKeyEnc.isNotBlank() && p.poloniexApiSecretEnc.isNotBlank(),
+                        isGateIoConnected = p.gateIoApiKeyEnc.isNotBlank() && p.gateIoApiSecretEnc.isNotBlank(),
+                    )
+                }
+            }
+        }
+        refreshMarket()
+    }
+
+    fun selectExchange(exchange: ExchangeId) {
+        _uiState.update {
+            it.copy(
+                selectedExchange = exchange,
+                ticker = null,
+                orderBook = null,
+                balances = emptyList(),
+                openOrders = emptyList(),
+                errorMessage = null,
+                statusMessage = null,
+            )
+        }
+        refreshMarket()
+        refreshAccountIfConnected()
+    }
+
+    fun selectSymbol(symbol: String) {
+        val clean = symbol.trim().uppercase()
+        if (clean.isEmpty()) return
+        _uiState.update { it.copy(selectedSymbol = clean, errorMessage = null) }
+        refreshMarket()
+        refreshAccountIfConnected()
+    }
+
+    fun refreshMarket() {
+        val state = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMarket = true, errorMessage = null) }
+            val tickerRes = tradingClient.fetchTicker(state.selectedExchange, state.selectedSymbol)
+            val bookRes = tradingClient.fetchOrderBook(state.selectedExchange, state.selectedSymbol)
+            _uiState.update { curr ->
+                curr.copy(
+                    ticker = tickerRes.getOrNull() ?: curr.ticker,
+                    orderBook = bookRes.getOrNull() ?: curr.orderBook,
+                    isLoadingMarket = false,
+                    errorMessage = tickerRes.exceptionOrNull()?.message,
+                )
+            }
+        }
+    }
+
+    fun saveApiCredentials(
+        exchange: ExchangeId,
+        apiKey: String,
+        apiSecret: String,
+        onDone: (Boolean, String) -> Unit,
+    ) {
+        val cleanKey = apiKey.trim()
+        val cleanSecret = apiSecret.trim()
+        if (cleanKey.length < 8 || cleanSecret.length < 12) {
+            onDone(false, "API Key atau Secret terlalu pendek.")
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val encKey = keystoreVault.encrypt(cleanKey)
+                val encSecret = keystoreVault.encrypt(cleanSecret)
+                when (exchange) {
+                    ExchangeId.POLONIEX -> prefs.savePoloniexCredentialsEncrypted(encKey, encSecret)
+                    ExchangeId.GATE_IO -> prefs.saveGateIoCredentialsEncrypted(encKey, encSecret)
+                }
+            }.fold(
+                onSuccess = {
+                    val msg = "API ${exchange.label} disimpan terenkripsi di Keystore AES-256-GCM"
+                    _uiState.update { it.copy(statusMessage = msg, errorMessage = null) }
+                    onDone(true, msg)
+                    refreshAccountIfConnected()
+                },
+                onFailure = { err ->
+                    onDone(false, err.message ?: "Gagal mengenkripsi API key")
+                },
+            )
+        }
+    }
+
+    fun clearApiCredentials(exchange: ExchangeId) {
+        viewModelScope.launch {
+            when (exchange) {
+                ExchangeId.POLONIEX -> prefs.clearPoloniexCredentials()
+                ExchangeId.GATE_IO -> prefs.clearGateIoCredentials()
+            }
+            _uiState.update {
+                it.copy(
+                    balances = emptyList(),
+                    openOrders = emptyList(),
+                    statusMessage = "Kredensial API ${exchange.label} dihapus dari perangkat.",
+                )
+            }
+        }
+    }
+
+    fun refreshAccountIfConnected() {
+        val exchange = _uiState.value.selectedExchange
+        val symbol = _uiState.value.selectedSymbol
+        viewModelScope.launch {
+            val creds = loadDecryptedCredentials(exchange) ?: return@launch
+            _uiState.update { it.copy(isLoadingAccount = true, errorMessage = null) }
+            val balRes = tradingClient.fetchBalances(exchange, creds)
+            val ordRes = tradingClient.fetchOpenOrders(exchange, creds, symbol)
+            _uiState.update {
+                it.copy(
+                    balances = balRes.getOrDefault(emptyList()),
+                    openOrders = ordRes.getOrDefault(emptyList()),
+                    isLoadingAccount = false,
+                    errorMessage = balRes.exceptionOrNull()?.message ?: ordRes.exceptionOrNull()?.message,
+                )
+            }
+        }
+    }
+
+    fun submitOrder(
+        side: String,
+        type: String,
+        price: String?,
+        quantity: String,
+        onDone: (Boolean, String) -> Unit,
+    ) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            val creds = loadDecryptedCredentials(state.selectedExchange)
+            if (creds == null) {
+                onDone(false, "Masukkan API Key & Secret ${state.selectedExchange.label} terlebih dahulu.")
+                return@launch
+            }
+            _uiState.update { it.copy(isSubmittingOrder = true, errorMessage = null) }
+            val res = tradingClient.placeOrder(
+                exchange = state.selectedExchange,
+                creds = creds,
+                rawSymbol = state.selectedSymbol,
+                side = side,
+                type = type,
+                price = price,
+                quantity = quantity,
+            )
+            res.fold(
+                onSuccess = { orderId ->
+                    val msg = "Order $side ${state.selectedSymbol} berhasil dikirim (ID: $orderId)"
+                    _uiState.update { it.copy(isSubmittingOrder = false, statusMessage = msg) }
+                    onDone(true, msg)
+                    refreshAccountIfConnected()
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Gagal mengirim order"
+                    _uiState.update { it.copy(isSubmittingOrder = false, errorMessage = msg) }
+                    onDone(false, msg)
+                },
+            )
+        }
+    }
+
+    fun cancelOrder(orderId: String) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            val creds = loadDecryptedCredentials(state.selectedExchange) ?: return@launch
+            tradingClient.cancelOrder(state.selectedExchange, creds, orderId, state.selectedSymbol).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusMessage = "Order $orderId dibatalkan") }
+                    refreshAccountIfConnected()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Gagal membatalkan order") }
+                },
+            )
+        }
+    }
+
+    private suspend fun loadDecryptedCredentials(exchange: ExchangeId): ExchangeCredentials? {
+        val p = prefs.preferences.first()
+        val (kEnc, sEnc) = when (exchange) {
+            ExchangeId.POLONIEX -> p.poloniexApiKeyEnc to p.poloniexApiSecretEnc
+            ExchangeId.GATE_IO -> p.gateIoApiKeyEnc to p.gateIoApiSecretEnc
+        }
+        if (kEnc.isBlank() || sEnc.isBlank()) return null
+        val k = keystoreVault.decrypt(kEnc).getOrNull() ?: return null
+        val s = keystoreVault.decrypt(sEnc).getOrNull() ?: return null
+        return ExchangeCredentials(apiKey = k, apiSecret = s)
+    }
+
+    class Factory(
+        private val tradingClient: ExchangeTradingClient,
+        private val prefs: PreferencesStore,
+        private val keystoreVault: KeystoreVault,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return ExchangeTradingViewModel(tradingClient, prefs, keystoreVault) as T
+        }
+    }
+}

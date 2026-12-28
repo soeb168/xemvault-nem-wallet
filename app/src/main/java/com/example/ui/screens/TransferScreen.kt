@@ -1,0 +1,771 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.core.security.NemAddressValidator
+import com.example.core.security.NemNetwork
+import com.example.core.security.QrCodeGenerator
+import com.example.ui.XemUiState
+import com.example.ui.components.CoffeeSupportBannerCard
+import com.example.ui.components.CoffeeSupportSheetContent
+import com.example.ui.components.ContactsSheetContent
+import com.example.ui.components.LatencyPill
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.SecurityBadge
+import com.example.ui.components.VaultCard
+import com.example.ui.components.copyToClipboard
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.MonoDataText
+import com.example.ui.theme.NemCyan
+import com.example.ui.theme.NemGold
+import com.example.ui.theme.NemTeal
+import com.example.ui.theme.StatusError
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TransferScreen(
+    uiState: XemUiState,
+    initialTab: Int,
+    onBroadcastSignedTx: (dataHex: String, sigHex: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onDeleteContact: (Long) -> Unit,
+    onNavigateToNodes: () -> Unit,
+    onNotify: (String) -> Unit,
+) {
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item {
+                SectionHeader(
+                    title = "Transaksi XEM Aman",
+                    subtitle = "Validasi alamat, pilih kontak, hitung biaya NIS1, & Traktir Kopi",
+                )
+            }
+
+            item {
+                SegmentedTransferTabs(
+                    selectedTab = selectedTab,
+                    onSelect = { selectedTab = it },
+                )
+            }
+
+            item {
+                val node = uiState.activeNode
+                VaultCard(
+                    borderColor = if (node?.isTls == true) NemTeal.copy(alpha = 0.35f) else NemGold.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onNavigateToNodes),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = if (node?.isTls == true) NemTeal else NemGold,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Node Transaksi: ${node?.name ?: "Belum dipilih"}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (node?.isTls == true) {
+                                    "Koneksi TLS/HTTPS terenkripsi untuk siaran aman"
+                                } else {
+                                    "Peringatan: Node memakai HTTP non-TLS. Ketuk untuk ganti ke HTTPS."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (node?.isTls == true) MaterialTheme.colorScheme.onSurfaceVariant else NemGold,
+                            )
+                        }
+                        SecurityBadge(isTls = node?.isTls ?: false)
+                        LatencyPill(latencyMs = node?.latencyMs ?: 0L, online = node?.online == true)
+                    }
+                }
+            }
+
+            if (selectedTab == 0) {
+                item {
+                    SendAndAnnounceSection(
+                        uiState = uiState,
+                        onSaveContact = onSaveContact,
+                        onDeleteContact = onDeleteContact,
+                        onBroadcastSignedTx = onBroadcastSignedTx,
+                        onNotify = onNotify,
+                    )
+                }
+            } else {
+                item {
+                    ReceiveQrSection(
+                        uiState = uiState,
+                        onNotify = onNotify,
+                    )
+                }
+            }
+
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun SegmentedTransferTabs(
+    selectedTab: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(modifier = Modifier.padding(4.dp)) {
+            listOf(0 to "Kirim / Announce", 1 to "Terima QR").forEach { (idx, title) ->
+                val active = selectedTab == idx
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(idx) }
+                        .testTag(if (idx == 0) "tab_send" else "tab_receive"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SendAndAnnounceSection(
+    uiState: XemUiState,
+    onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onDeleteContact: (Long) -> Unit,
+    onBroadcastSignedTx: (dataHex: String, sigHex: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onNotify: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = uiState.preferences
+    var recipient by remember { mutableStateOf("") }
+    var amountStr by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var signedDataHex by remember { mutableStateOf("") }
+    var signatureHex by remember { mutableStateOf("") }
+    var showConfirmSheet by remember { mutableStateOf(false) }
+    var showCoffeeSheet by remember { mutableStateOf(false) }
+    var showContactsSheet by remember { mutableStateOf(false) }
+    var contactsStartAddMode by remember { mutableStateOf(false) }
+    var contactsPrefillAddr by remember { mutableStateOf("") }
+
+    val expectedNet = if (prefs.selectedNetwork == "TESTNET") {
+        NemNetwork.TESTNET
+    } else {
+        NemNetwork.MAINNET
+    }
+    val addrValid = recipient.isBlank() || NemAddressValidator.isValidAddress(recipient, expectedNet)
+    val normalizedRecipient = remember(recipient) { NemAddressValidator.normalizeAddress(recipient) }
+    val matchingContact = remember(uiState.contacts, normalizedRecipient) {
+        uiState.contacts.firstOrNull { it.address == normalizedRecipient }
+    }
+    val amountMicro = NemAddressValidator.parseXemToMicro(amountStr) ?: 0L
+    val nisFeeMicro = if (amountMicro > 0L) NemAddressValidator.calculateNis1FeeMicro(amountMicro, message) else 0L
+    val totalMicro = amountMicro + nisFeeMicro
+
+    val readyToBroadcast = NemAddressValidator.isValidHexPayload(signedDataHex) &&
+        NemAddressValidator.isValidHexPayload(signatureHex)
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Voluntary Traktir Kopi banner replacing mandatory Service Fee
+        CoffeeSupportBannerCard(onClick = { showCoffeeSheet = true })
+
+        VaultCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Verifikasi & Hitung Biaya Transfer",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                OutlinedTextField(
+                    value = recipient,
+                    onValueChange = { recipient = it },
+                    label = { Text("Alamat Tujuan (${expectedNet.label})") },
+                    placeholder = { Text(if (expectedNet == NemNetwork.MAINNET) "N… atau pilih dari kontak" else "T… atau pilih dari kontak") },
+                    isError = recipient.isNotBlank() && !addrValid,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                contactsStartAddMode = false
+                                contactsPrefillAddr = ""
+                                showContactsSheet = true
+                            },
+                            modifier = Modifier.testTag("open_recipient_contacts_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Contacts,
+                                contentDescription = "Pilih dari kontak wallet",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    },
+                    supportingText = {
+                        when {
+                            recipient.isNotBlank() && !addrValid ->
+                                Text("Format alamat ${expectedNet.label} tidak valid (40 karakter Base32).")
+                            matchingContact != null ->
+                                Text("Kontak: ${matchingContact.name}", color = MaterialTheme.colorScheme.primary)
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("send_recipient_input"),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            contactsStartAddMode = false
+                            contactsPrefillAddr = ""
+                            showContactsSheet = true
+                        },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("pick_contact_btn"),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Icon(Icons.Rounded.Contacts, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pilih Kontak (${uiState.contacts.size})")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            contactsStartAddMode = true
+                            contactsPrefillAddr = if (recipient.isNotBlank() && addrValid) normalizedRecipient else ""
+                            showContactsSheet = true
+                        },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("add_new_contact_from_send_btn"),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Kontak Baru")
+                    }
+                }
+
+                OutlinedTextField(
+                    value = amountStr,
+                    onValueChange = { amountStr = it },
+                    label = { Text("Jumlah XEM") },
+                    placeholder = { Text("0.00") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("send_amount_input"),
+                )
+
+                OutlinedTextField(
+                    value = message,
+                    onValueChange = { if (it.toByteArray(Charsets.UTF_8).size <= 1024) message = it },
+                    label = { Text("Pesan Transaksi (Opsional)") },
+                    placeholder = { Text("Memo atau referensi transfer") },
+                    singleLine = false,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("send_message_input"),
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FeeRow("Nominal Penerima", NemAddressValidator.formatMicroXem(amountMicro, 4, true), MaterialTheme.colorScheme.onSurface)
+                        FeeRow("Biaya Jaringan NIS1", NemAddressValidator.formatMicroXem(nisFeeMicro, 4, true), NemCyan)
+                        FeeRow("Fee Layanan Aplikasi", "Gratis (0 XEM)", MaterialTheme.colorScheme.primary)
+                        FeeRow("Total Debet", NemAddressValidator.formatMicroXem(totalMicro, 4, true), MaterialTheme.colorScheme.primary)
+                        FeeRow(
+                            "Panjang Payload Pesan",
+                            "${message.toByteArray(Charsets.UTF_8).size} / 1024 byte",
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                if (recipient.isNotBlank() && addrValid && amountMicro > 0L) {
+                    OutlinedButton(
+                        onClick = {
+                            val summary = """
+                                NEM Transfer Draft (${expectedNet.label})
+                                To: $normalizedRecipient
+                                Amount: ${NemAddressValidator.formatMicroXem(amountMicro, 6, true)}
+                                Network Fee: ${NemAddressValidator.formatMicroXem(nisFeeMicro, 6, true)}
+                                Message: $message
+                                Total Debet: ${NemAddressValidator.formatMicroXem(totalMicro, 6, true)}
+                            """.trimIndent()
+                            copyToClipboard(context, "Draft Transaksi NEM", summary)
+                            onNotify("Draft transaksi tervalidasi disalin untuk penandatanganan offline")
+                        },
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("copy_draft_tx_btn"),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Salin Draft untuk Signing Offline")
+                    }
+                }
+            }
+        }
+
+        // Real /transaction/announce endpoint for signed hex payloads
+        VaultCard(borderColor = NemGold.copy(alpha = 0.35f)) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = NemGold, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Siarkan Transaksi Bertanda Tangan",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Text(
+                    text = "Demi keamanan kriptografi, penandatanganan Ed25519-Keccak NIS1 dilakukan di wallet hardware/offline (mis. NEM Desktop/NanoWallet). Tempel hex `data` dan `signature` Anda di bawah untuk broadcast nyata ke endpoint /transaction/announce.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                OutlinedTextField(
+                    value = signedDataHex,
+                    onValueChange = { signedDataHex = it },
+                    label = { Text("Transaction Data (Hex)") },
+                    placeholder = { Text("01010000...") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("tx_data_hex_input"),
+                )
+
+                OutlinedTextField(
+                    value = signatureHex,
+                    onValueChange = { signatureHex = it },
+                    label = { Text("Signature (Hex)") },
+                    placeholder = { Text("128 karakter hex signature Ed25519-Keccak") },
+                    minLines = 2,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth().testTag("tx_sig_hex_input"),
+                )
+
+                Button(
+                    onClick = { showConfirmSheet = true },
+                    enabled = readyToBroadcast && !uiState.isBroadcasting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .testTag("broadcast_tx_btn"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    if (uiState.isBroadcasting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tinjau & Kirim ke Node Aktif")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showContactsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showContactsSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            ContactsSheetContent(
+                contacts = uiState.contacts,
+                prefillAddress = contactsPrefillAddr,
+                startInAddMode = contactsStartAddMode,
+                onSaveContact = onSaveContact,
+                onDeleteContact = onDeleteContact,
+                onPickContact = { contact ->
+                    recipient = contact.address
+                    showContactsSheet = false
+                    onNotify("Penerima diisi: ${contact.name}")
+                },
+                onNotify = onNotify,
+            )
+        }
+    }
+
+    if (showCoffeeSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCoffeeSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            CoffeeSupportSheetContent(
+                onNotify = onNotify,
+                onFillXemRecipient = { xemAddr ->
+                    recipient = xemAddr
+                    showCoffeeSheet = false
+                    onNotify("Alamat XEM Traktir Kopi diisi ke kolom tujuan")
+                },
+                onClose = { showCoffeeSheet = false },
+            )
+        }
+    }
+
+    if (showConfirmSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showConfirmSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Konfirmasi Siaran Transaksi",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FeeRow("Node Tujuan", uiState.activeNode?.name ?: "—", MaterialTheme.colorScheme.primary)
+                        FeeRow("Protokol", if (uiState.activeNode?.isTls == true) "HTTPS (TLS)" else "HTTP (Non-TLS)", NemGold)
+                        FeeRow("Panjang Data", "${signedDataHex.trim().length / 2} byte", MaterialTheme.colorScheme.onSurface)
+                        FeeRow("Panjang Signature", "${signatureHex.trim().length / 2} byte", MaterialTheme.colorScheme.onSurface)
+                        FeeRow("Fee Layanan Aplikasi", "Gratis (0 XEM)", MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Text(
+                    text = "Transaksi blockchain tidak dapat dibatalkan setelah diterima oleh jaringan NEM NIS1.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusError,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TextButton(
+                        onClick = { showConfirmSheet = false },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text("Batal")
+                    }
+                    Button(
+                        onClick = {
+                            showConfirmSheet = false
+                            onBroadcastSignedTx(signedDataHex, signatureHex) { ok, _ ->
+                                if (ok) {
+                                    signedDataHex = ""
+                                    signatureHex = ""
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1.5f).defaultMinSize(minHeight = 48.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Text("Konfirmasi Broadcast")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeeRow(label: String, value: String, valueColor: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MonoDataText,
+            color = valueColor,
+        )
+    }
+}
+
+@Composable
+private fun ReceiveQrSection(
+    uiState: XemUiState,
+    onNotify: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val activeAddress = uiState.activeWallet?.address.orEmpty()
+    var requestAmountStr by remember { mutableStateOf("") }
+    var requestMemo by remember { mutableStateOf("") }
+    val amountMicro = NemAddressValidator.parseXemToMicro(requestAmountStr) ?: 0L
+
+    var qrBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val qrPayload = remember(activeAddress, amountMicro, requestMemo) {
+        if (activeAddress.isBlank()) ""
+        else QrCodeGenerator.buildNemInvoicePayload(activeAddress, amountMicro, requestMemo)
+    }
+
+    LaunchedEffect(qrPayload) {
+        qrBitmap = if (qrPayload.isNotBlank()) QrCodeGenerator.generateQrBitmap(qrPayload, 512) else null
+    }
+
+    if (activeAddress.isBlank()) {
+        VaultCard {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = NemCyan, modifier = Modifier.size(40.dp))
+                Text(
+                    text = "Tambahkan Wallet untuk Membuat QR",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Setelah alamat NEM ditambahkan di tab Beranda, kode QR penerima standar NanoWallet otomatis dibuat di sini.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        return
+    }
+
+    VaultCard {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = uiState.activeWallet?.label ?: "Wallet NEM",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                border = BorderStroke(3.dp, NemTeal),
+                modifier = Modifier.size(220.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(10.dp)) {
+                    val bmp = qrBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Kode QR alamat NEM $activeAddress",
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        CircularProgressIndicator(color = NemTeal)
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = NemAddressValidator.formatAddress(activeAddress),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+
+            OutlinedTextField(
+                value = requestAmountStr,
+                onValueChange = { requestAmountStr = it },
+                label = { Text("Nominal Permintaan XEM (Opsional)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = requestMemo,
+                onValueChange = { if (it.length <= 100) requestMemo = it },
+                label = { Text("Memo Permintaan (Opsional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = {
+                        copyToClipboard(context, "Alamat NEM", activeAddress)
+                        onNotify("Alamat NEM disalin ke clipboard")
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("copy_receive_addr_btn"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Salin Alamat")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, activeAddress)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Bagikan Alamat NEM"))
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Bagikan alamat", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}

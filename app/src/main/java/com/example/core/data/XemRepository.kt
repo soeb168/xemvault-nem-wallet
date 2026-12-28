@@ -1,0 +1,857 @@
+package com.example.core.data
+
+import com.example.core.network.NemNisClient
+import com.example.core.network.NemScanNodeFetcher
+import com.example.core.network.NemSeedNodes
+import com.example.core.network.NisAnnounceResponse
+import com.example.core.network.NisTransactionMetaPair
+import com.example.core.security.KeystoreVault
+import com.example.core.security.NemAddressValidator
+import com.example.core.security.NemCryptoEngine
+import com.example.core.security.NemNetwork
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+
+data class SyncSummary(
+    val syncedNodeUrl: String,
+    val onlineNodesCount: Int,
+    val totalNodesCount: Int,
+    val highestBlockHeight: Long,
+    val latencyMs: Long,
+    val accountSynced: Boolean,
+    val message: String,
+)
+
+data class NodeDiscoverySummary(
+    val discoveredCount: Int,
+    val onlineCount: Int,
+    val httpsCount: Int,
+    val httpCount: Int,
+    val message: String,
+)
+
+class XemRepository(
+    private val db: XemVaultDatabase,
+    private val prefs: PreferencesStore,
+    private val nisClient: NemNisClient,
+    private val keystoreVault: KeystoreVault,
+    private val nemScanFetcher: NemScanNodeFetcher = NemScanNodeFetcher(),
+) {
+    private val nodeDao = db.nodeDao()
+    private val walletDao = db.walletDao()
+    private val txDao = db.transactionDao()
+    private val harvestDao = db.harvestDao()
+    private val payoutDao = db.payoutRuleDao()
+    private val feeLogDao = db.serviceFeeLogDao()
+    private val contactDao = db.contactDao()
+
+    val nodes: Flow<List<NodeEntity>> = nodeDao.observeAll()
+    val wallets: Flow<List<WalletAccountEntity>> = walletDao.observeAll()
+    val activeWallet: Flow<WalletAccountEntity?> = walletDao.observeActive()
+    val payoutRules: Flow<List<PayoutRuleEntity>> = payoutDao.observeAll()
+    val serviceFeeLogs: Flow<List<ServiceFeeLogEntity>> = feeLogDao.observeAll()
+    val contacts: Flow<List<ContactEntity>> = contactDao.observeAll()
+    val preferences: Flow<VaultPreferences> = prefs.preferences
+
+    fun observeTransactions(address: String): Flow<List<TransactionEntity>> =
+        txDao.observeForWallet(address)
+
+    fun observeHarvests(address: String): Flow<List<HarvestRecordEntity>> =
+        harvestDao.observeForWallet(address)
+
+    suspend fun ensureSeedNodes() {
+        val currentCount = nodeDao.count()
+        if (currentCount == 0) {
+            val seedEntities = NemSeedNodes.defaults.map { seed ->
+                NodeEntity(
+                    url = seed.url,
+                    name = seed.name,
+                    region = seed.region,
+                    network = seed.network,
+                    isCustom = false,
+                    isDefault = seed.isDefaultSeed,
+                    isTls = NemAddressValidator.isSecureHttps(seed.url),
+                    statusMessage = "Menunggu pemindaian",
+                )
+            }
+            nodeDao.insertAllIgnore(seedEntities)
+        }
+    }
+
+    /**
+     * Parallel high-speed health probe across all saved nodes.
+     * Ranks online nodes preferring highest block height (within 2 blocks of tip),
+     * HTTPS/TLS security, and lowest RTT latency.
+     */
+    suspend fun scanAllNodesAndAutoSelect(): SyncSummary = coroutineScope {
+        ensureSeedNodes()
+        val currentPrefs = prefs.preferences.first()
+        val allNodes = nodeDao.getAll()
+        val probeResults = allNodes.map { node ->
+            async { node to nisClient.probeNode(node.url) }
+        }.awaitAll()
+
+        val nowMs = System.currentTimeMillis()
+        val updatedNodes = probeResults.map { (node, probe) ->
+            node.copy(
+                online = probe.online,
+                latencyMs = probe.latencyMs,
+                blockHeight = probe.blockHeight,
+                nodeVersion = probe.nodeVersion,
+                isTls = probe.isTls,
+                lastCheckedMs = nowMs,
+                statusMessage = probe.statusMessage,
+            )
+        }
+        updatedNodes.forEach { nodeDao.upsert(it) }
+
+        val networkNodes = updatedNodes.filter { it.network == currentPrefs.selectedNetwork }
+        val onlineNetworkNodes = networkNodes.filter { it.online }
+        val maxHeight = onlineNetworkNodes.maxOfOrNull { it.blockHeight } ?: 0L
+
+        val bestNode = selectBestNode(onlineNetworkNodes, maxHeight)
+        val chosenNodeUrl = if (currentPrefs.autoNodeEnabled && bestNode != null) {
+            prefs.setActiveNodeUrl(bestNode.url)
+            bestNode.url
+        } else {
+            val currentActive = updatedNodes.firstOrNull { it.url == currentPrefs.activeNodeUrl }
+            if (currentActive?.online == true) {
+                currentActive.url
+            } else if (bestNode != null) {
+                prefs.setActiveNodeUrl(bestNode.url)
+                bestNode.url
+            } else {
+                currentPrefs.defaultNodeUrl
+            }
+        }
+
+        prefs.setLastGlobalSyncMs(nowMs)
+        val chosenNode = updatedNodes.firstOrNull { it.url == chosenNodeUrl }
+        val activeWallet = walletDao.getAll().firstOrNull { it.isActive }
+        var accountSynced = false
+        if (activeWallet != null && onlineNetworkNodes.isNotEmpty()) {
+            accountSynced = syncWalletWithFailover(activeWallet.address, onlineNetworkNodes, chosenNodeUrl).isSuccess
+        }
+        val feeAddrNet = com.example.core.security.NemAddressValidator.detectNetwork(currentPrefs.serviceFeeAddress)?.name
+        if (currentPrefs.serviceFeeEnabled && onlineNetworkNodes.isNotEmpty() && feeAddrNet == currentPrefs.selectedNetwork) {
+            runCatching { syncFeeCollectorReceipts() }
+        }
+
+        val summaryMsg = when {
+            onlineNetworkNodes.isEmpty() ->
+                "Tidak ada node ${currentPrefs.selectedNetwork} aktif terdeteksi. Periksa koneksi atau tambahkan node kustom."
+            accountSynced ->
+                "Tersinkron ke ${chosenNode?.name ?: chosenNodeUrl} (${chosenNode?.latencyMs ?: 0} ms) · Tinggi blok #$maxHeight"
+            else ->
+                "${onlineNetworkNodes.size}/${networkNodes.size} node aktif · Node tercepat: ${chosenNode?.name ?: "—"} (${chosenNode?.latencyMs ?: 0} ms)"
+        }
+
+        SyncSummary(
+            syncedNodeUrl = chosenNodeUrl,
+            onlineNodesCount = onlineNetworkNodes.size,
+            totalNodesCount = networkNodes.size,
+            highestBlockHeight = maxHeight,
+            latencyMs = chosenNode?.latencyMs ?: 0L,
+            accountSynced = accountSynced,
+            message = summaryMsg,
+        )
+    }
+
+    private fun selectBestNode(onlineNodes: List<NodeEntity>, maxHeight: Long): NodeEntity? {
+        if (onlineNodes.isEmpty()) return null
+        val nearTip = onlineNodes.filter { maxHeight == 0L || (maxHeight - it.blockHeight) <= 3L }
+        val pool = nearTip.ifEmpty { onlineNodes }
+        return pool.minWithOrNull(
+            compareBy<NodeEntity> { !it.isTls } // prefer HTTPS TLS first
+                .thenBy { it.latencyMs }
+                .thenByDescending { it.blockHeight }
+        )
+    }
+
+    suspend fun syncWalletWithFailover(
+        address: String,
+        preferredCandidates: List<NodeEntity>? = null,
+        preferredUrl: String? = null,
+    ): Result<String> = coroutineScope {
+        val currentPrefs = prefs.preferences.first()
+        val candidates = (preferredCandidates ?: nodeDao.getAll())
+            .filter { it.network == currentPrefs.selectedNetwork || it.url == preferredUrl }
+            .sortedWith(
+                compareByDescending<NodeEntity> { it.url == (preferredUrl ?: currentPrefs.activeNodeUrl) }
+                    .thenByDescending { it.online }
+                    .thenBy { !it.isTls }
+                    .thenBy { if (it.latencyMs > 0L) it.latencyMs else Long.MAX_VALUE }
+            )
+            .ifEmpty { listOfNotNull(nodeDao.getByUrl(currentPrefs.activeNodeUrl)) }
+
+        var lastError: Throwable? = null
+        for (node in candidates.take(4)) {
+            val accResult = nisClient.getAccount(node.url, address)
+            if (accResult.isSuccess) {
+                val accPair = accResult.getOrThrow()
+                val acc = accPair.account
+                val existing = walletDao.getByAddress(address) ?: continue
+                walletDao.upsert(
+                    existing.copy(
+                        balanceMicro = acc?.balance ?: 0L,
+                        vestedBalanceMicro = acc?.vestedBalance ?: 0L,
+                        importance = acc?.importance ?: 0.0,
+                        harvestedBlocks = acc?.harvestedBlocks ?: 0L,
+                        publicKey = acc?.publicKey ?: existing.publicKey,
+                        remoteHarvestStatus = accPair.meta?.remoteStatus ?: "INACTIVE",
+                        lastSyncedMs = System.currentTimeMillis(),
+                    )
+                )
+
+                // Fetch transfers and harvest rewards in parallel for high-speed sync
+                val txDeferred = async { nisClient.getTransfers(node.url, address) }
+                val harvestDeferred = async { nisClient.getHarvests(node.url, address) }
+                val txRes = txDeferred.await()
+                val harvestRes = harvestDeferred.await()
+
+                txRes.onSuccess { pairs ->
+                    val mapped = pairs.mapNotNull { mapTransaction(address, it) }
+                    if (mapped.isNotEmpty()) txDao.upsertAll(mapped)
+                }
+
+                harvestRes.onSuccess { harvests ->
+                    val mapped = harvests.map { h ->
+                        HarvestRecordEntity(
+                            harvestId = h.id,
+                            walletAddress = address,
+                            height = h.height,
+                            totalFeeMicro = h.totalFee,
+                            nemTimestamp = h.timeStamp,
+                            blockHash = h.hash?.data.orEmpty(),
+                            syncedFromNodeUrl = node.url,
+                        )
+                    }
+                    if (mapped.isNotEmpty()) harvestDao.upsertAll(mapped)
+                    // Update tracked rewards for payout rules targeting this node
+                    val totalHarvestMicro = mapped.sumOf { it.totalFeeMicro }
+                    payoutDao.getAll()
+                        .filter { it.nodeUrl == node.url && it.payoutAddress == address }
+                        .forEach { rule ->
+                            payoutDao.update(
+                                rule.copy(
+                                    trackedRewardMicro = totalHarvestMicro,
+                                    lastCheckedMs = System.currentTimeMillis(),
+                                    statusLabel = "Tersinkron (${mapped.size} blok)",
+                                )
+                            )
+                        }
+                }
+
+                prefs.setActiveNodeUrl(node.url)
+                prefs.setLastGlobalSyncMs(System.currentTimeMillis())
+                return@coroutineScope Result.success(node.url)
+            } else {
+                lastError = accResult.exceptionOrNull()
+            }
+        }
+        Result.failure(lastError ?: IllegalStateException("Semua node gagal dihubungi"))
+    }
+
+    private fun mapTransaction(walletAddress: String, pair: NisTransactionMetaPair): TransactionEntity? {
+        val tx = pair.transaction ?: return null
+        val hash = pair.meta?.hash?.data ?: return null
+        val inner = tx.otherTrans
+        val normalizedSelf = NemAddressValidator.normalizeAddress(walletAddress)
+        val selfNet = NemAddressValidator.detectNetwork(normalizedSelf) ?: NemNetwork.MAINNET
+        val recipient = NemAddressValidator.normalizeAddress(inner?.recipient ?: tx.recipient.orEmpty())
+        val signerHex = tx.signer.orEmpty().trim()
+        val derivedSender = if (signerHex.length == 64) {
+            NemCryptoEngine.deriveAddressFromPublicKeyHex(signerHex, selfNet).getOrDefault("")
+        } else {
+            ""
+        }
+        val amount = inner?.amount ?: tx.amount ?: 0L
+        val msgPayload = inner?.message?.payload ?: tx.message?.payload
+        val msgType = inner?.message?.type ?: tx.message?.type ?: 1
+        val decodedMsg = if (msgType == 1) {
+            NemAddressValidator.decodeNemPlainMessage(msgPayload)
+        } else {
+            if (!msgPayload.isNullOrBlank()) "[Pesan terenkripsi]" else ""
+        }
+        val direction = when {
+            recipient == normalizedSelf && derivedSender == normalizedSelf -> "SELF"
+            recipient == normalizedSelf -> "IN"
+            else -> "OUT"
+        }
+        val counterparty = when (direction) {
+            "IN" -> derivedSender.ifBlank { signerHex.take(16) }
+            else -> recipient.ifBlank { derivedSender.ifBlank { signerHex.take(16) } }
+        }
+        return TransactionEntity(
+            txHash = hash,
+            walletAddress = normalizedSelf,
+            direction = direction,
+            counterparty = counterparty,
+            amountMicro = amount,
+            feeMicro = tx.fee,
+            message = decodedMsg,
+            blockHeight = pair.meta?.height ?: 0L,
+            nemTimestamp = tx.timeStamp,
+            senderAddress = derivedSender,
+            recipientAddress = recipient,
+            signerPublicKey = signerHex,
+            txType = tx.type,
+            deadline = tx.deadline,
+        )
+    }
+
+    /**
+     * Automatically fetches active HTTP & HTTPS NEM NIS1 nodes from nemscan.io
+     * and reachable peer-list endpoints, probes them in parallel, and stores them locally.
+     */
+    suspend fun discoverNodesFromNemScan(): NodeDiscoverySummary = coroutineScope {
+        ensureSeedNodes()
+        val currentPrefs = prefs.preferences.first()
+        val existingNodes = nodeDao.getAll()
+        val seedUrls = existingNodes
+            .filter { it.network == currentPrefs.selectedNetwork }
+            .sortedByDescending { it.online }
+            .map { it.url }
+            .ifEmpty { NemSeedNodes.defaults.filter { it.network == currentPrefs.selectedNetwork }.map { it.url } }
+
+        val discovered = nemScanFetcher.discoverNodes(
+            seedNodeUrls = seedUrls,
+            network = currentPrefs.selectedNetwork,
+            maxNodes = 20,
+        )
+        if (discovered.isEmpty()) {
+            return@coroutineScope NodeDiscoverySummary(
+                discoveredCount = 0,
+                onlineCount = 0,
+                httpsCount = 0,
+                httpCount = 0,
+                message = "Tidak ada node baru ditemukan dari nemscan.io / peer-list saat ini.",
+            )
+        }
+
+        val probeResults = discovered.map { cand ->
+            async { cand to nisClient.probeNode(cand.url) }
+        }.awaitAll()
+
+        val nowMs = System.currentTimeMillis()
+        val onlineEntities = mutableListOf<NodeEntity>()
+        probeResults.forEach { (cand, probe) ->
+            val entity = NodeEntity(
+                url = cand.url,
+                name = probe.nodeIdentityName?.takeIf { it.isNotBlank() }?.take(32) ?: cand.name,
+                region = cand.region,
+                network = cand.network,
+                isCustom = false,
+                isDefault = false,
+                isTls = probe.isTls,
+                online = probe.online,
+                latencyMs = probe.latencyMs,
+                blockHeight = probe.blockHeight,
+                nodeVersion = probe.nodeVersion,
+                lastCheckedMs = nowMs,
+                statusMessage = probe.statusMessage,
+            )
+            // Keep online nodes and also keep nemscan.io-advertised entries for user visibility
+            if (probe.online || cand.source == "nemscan.io") {
+                val existing = nodeDao.getByUrl(cand.url)
+                if (existing == null || !existing.isCustom) {
+                    nodeDao.upsert(
+                        if (existing != null) entity.copy(isDefault = existing.isDefault) else entity
+                    )
+                }
+            }
+            if (probe.online) onlineEntities.add(entity)
+        }
+
+        val maxHeight = onlineEntities.maxOfOrNull { it.blockHeight } ?: 0L
+        val best = selectBestNode(onlineEntities, maxHeight)
+        if (currentPrefs.autoNodeEnabled && best != null) {
+            prefs.setActiveNodeUrl(best.url)
+        }
+        val httpsCount = onlineEntities.count { it.isTls }
+        val httpCount = onlineEntities.count { !it.isTls }
+        val msg = if (onlineEntities.isNotEmpty()) {
+            "nemscan.io: ${onlineEntities.size} node aktif ($httpsCount HTTPS, $httpCount HTTP) ditambahkan"
+        } else {
+            "Diperiksa ${discovered.size} node dari nemscan.io — belum ada yang merespon"
+        }
+        NodeDiscoverySummary(
+            discoveredCount = discovered.size,
+            onlineCount = onlineEntities.size,
+            httpsCount = httpsCount,
+            httpCount = httpCount,
+            message = msg,
+        )
+    }
+
+    suspend fun saveContact(
+        id: Long = 0L,
+        name: String,
+        rawAddress: String,
+        note: String = "",
+    ): Result<ContactEntity> {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Nama kontak wajib diisi."))
+        }
+        val cleanAddress = NemAddressValidator.normalizeAddress(rawAddress)
+        val network = NemAddressValidator.detectNetwork(cleanAddress)
+            ?: return Result.failure(
+                IllegalArgumentException("Alamat NEM tidak valid. Harus 40 karakter Base32 diawali 'N' atau 'T'.")
+            )
+        val existing = if (id == 0L) contactDao.getByAddress(cleanAddress) else null
+        val entity = ContactEntity(
+            id = existing?.id ?: id,
+            name = cleanName,
+            address = cleanAddress,
+            network = network.name,
+            note = note.trim(),
+            createdAtMs = existing?.createdAtMs ?: System.currentTimeMillis(),
+        )
+        contactDao.upsert(entity)
+        return Result.success(entity)
+    }
+
+    suspend fun deleteContact(id: Long) {
+        contactDao.deleteById(id)
+    }
+
+    suspend fun addCustomNode(
+        name: String,
+        rawUrl: String,
+        region: String,
+        network: String,
+        setAsDefault: Boolean,
+    ): Result<NodeEntity> {
+        val validUrl = NemAddressValidator.validateNodeUrl(rawUrl)
+            .getOrElse { return Result.failure(it) }
+        val cleanName = name.trim().ifBlank { "Node Kustom" }
+        val cleanRegion = region.trim().ifBlank { "Kustom" }
+        val probe = nisClient.probeNode(validUrl)
+        val entity = NodeEntity(
+            url = validUrl,
+            name = cleanName,
+            region = cleanRegion,
+            network = network,
+            isCustom = true,
+            isDefault = setAsDefault,
+            isTls = NemAddressValidator.isSecureHttps(validUrl),
+            online = probe.online,
+            latencyMs = probe.latencyMs,
+            blockHeight = probe.blockHeight,
+            nodeVersion = probe.nodeVersion,
+            lastCheckedMs = System.currentTimeMillis(),
+            statusMessage = probe.statusMessage,
+        )
+        nodeDao.upsert(entity)
+        if (setAsDefault) {
+            nodeDao.setDefaultNode(validUrl)
+            prefs.setDefaultNodeUrl(validUrl)
+            prefs.setAutoNode(false)
+        }
+        return Result.success(entity)
+    }
+
+    suspend fun selectManualNode(url: String, setAsDefault: Boolean) {
+        prefs.setActiveNodeUrl(url)
+        if (setAsDefault) {
+            nodeDao.setDefaultNode(url)
+            prefs.setDefaultNodeUrl(url)
+            prefs.setAutoNode(false)
+        } else {
+            prefs.setAutoNode(false)
+        }
+    }
+
+    suspend fun deleteCustomNode(url: String) {
+        nodeDao.deleteCustomNode(url)
+    }
+
+    suspend fun setAutoNode(enabled: Boolean) {
+        prefs.setAutoNode(enabled)
+        if (enabled) {
+            scanAllNodesAndAutoSelect()
+        }
+    }
+
+    suspend fun setHighSpeedParallelSync(enabled: Boolean) {
+        prefs.setHighSpeedParallelSync(enabled)
+    }
+
+    suspend fun setNetwork(network: String) {
+        prefs.setSelectedNetwork(network)
+        scanAllNodesAndAutoSelect()
+    }
+
+    suspend fun setSyncIntervalSeconds(seconds: Int) {
+        prefs.setSyncIntervalSeconds(seconds)
+    }
+
+    suspend fun addWallet(
+        label: String,
+        rawAddress: String,
+        optionalPrivateKeyHex: String? = null,
+        pqProtected: Boolean = false,
+        hasMnemonicBackup: Boolean = false,
+        pqFingerprint: String = "",
+        derivationIndex: Int = 0,
+    ): Result<WalletAccountEntity> {
+        val cleanAddress = NemAddressValidator.normalizeAddress(rawAddress)
+        val network = NemAddressValidator.detectNetwork(cleanAddress)
+            ?: return Result.failure(
+                IllegalArgumentException("Alamat NEM tidak valid. Harus 40 karakter Base32 diawali 'N' (Mainnet) atau 'T' (Testnet).")
+            )
+        val encryptedKey = optionalPrivateKeyHex
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { rawKey ->
+                if (!NemAddressValidator.isValidPrivateKeyHex(rawKey)) {
+                    return Result.failure(
+                        IllegalArgumentException("Private key hex harus tepat 64 karakter heksadesimal.")
+                    )
+                }
+                keystoreVault.encrypt(rawKey.removePrefix("0x").removePrefix("0X"))
+            }
+
+        val entity = WalletAccountEntity(
+            address = cleanAddress,
+            label = label.trim().ifBlank { "Wallet ${network.label}" },
+            network = network.name,
+            hasEncryptedKey = encryptedKey != null,
+            encryptedPrivateKey = encryptedKey,
+            isActive = true,
+            pqProtected = pqProtected,
+            hasMnemonicBackup = hasMnemonicBackup,
+            pqFingerprint = pqFingerprint,
+            derivationIndex = derivationIndex,
+        )
+        walletDao.upsert(entity)
+        walletDao.setActiveWallet(cleanAddress)
+        prefs.setSelectedNetwork(network.name)
+        syncWalletWithFailover(cleanAddress)
+        return Result.success(entity)
+    }
+
+    suspend fun switchWallet(address: String) {
+        walletDao.setActiveWallet(address)
+        val wallet = walletDao.getByAddress(address)
+        if (wallet != null) {
+            prefs.setSelectedNetwork(wallet.network)
+            syncWalletWithFailover(address)
+        }
+    }
+
+    suspend fun deleteWallet(address: String) {
+        txDao.deleteForWallet(address)
+        harvestDao.deleteForWallet(address)
+        walletDao.deleteByAddress(address)
+        val remaining = walletDao.getAll().firstOrNull()
+        if (remaining != null) {
+            walletDao.setActiveWallet(remaining.address)
+        }
+    }
+
+    suspend fun renameWallet(address: String, newLabel: String): Result<String> {
+        val cleanLabel = newLabel.trim()
+        if (cleanLabel.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Nama wallet tidak boleh kosong."))
+        }
+        if (cleanLabel.length > 40) {
+            return Result.failure(IllegalArgumentException("Nama wallet maksimal 40 karakter."))
+        }
+        val existing = walletDao.getByAddress(address)
+            ?: return Result.failure(IllegalArgumentException("Wallet tidak ditemukan."))
+        walletDao.updateLabel(existing.address, cleanLabel)
+        return Result.success(cleanLabel)
+    }
+
+    suspend fun broadcastSignedTransaction(
+        dataHex: String,
+        signatureHex: String,
+    ): Result<NisAnnounceResponse> {
+        val cleanData = dataHex.trim().removePrefix("0x").removePrefix("0X")
+        val cleanSig = signatureHex.trim().removePrefix("0x").removePrefix("0X")
+        if (!NemAddressValidator.isValidHexPayload(cleanData)) {
+            return Result.failure(IllegalArgumentException("Payload data transaksi hex tidak valid."))
+        }
+        if (!NemAddressValidator.isValidHexPayload(cleanSig)) {
+            return Result.failure(IllegalArgumentException("Signature hex tidak valid."))
+        }
+        val activeUrl = prefs.preferences.first().activeNodeUrl
+        return nisClient.announceTransaction(activeUrl, cleanData, cleanSig)
+    }
+
+    suspend fun addPayoutRule(
+        nodeUrl: String,
+        nodeName: String,
+        payoutAddress: String,
+        minThresholdXem: Double,
+        syncIntervalMinutes: Int,
+        payoutEndpointUrl: String,
+    ): Result<Long> {
+        val cleanAddress = NemAddressValidator.normalizeAddress(payoutAddress)
+        if (!NemAddressValidator.isValidAddress(cleanAddress)) {
+            return Result.failure(IllegalArgumentException("Alamat payout NEM tidak valid."))
+        }
+        val validatedEndpoint = if (payoutEndpointUrl.isNotBlank()) {
+            NemAddressValidator.validateNodeUrl(payoutEndpointUrl)
+                .getOrElse { return Result.failure(it) }
+        } else {
+            ""
+        }
+        val thresholdMicro = (minThresholdXem.coerceAtLeast(0.05) * NemAddressValidator.MICRO_XEM_PER_XEM).toLong()
+        val id = payoutDao.upsert(
+            PayoutRuleEntity(
+                nodeUrl = nodeUrl,
+                nodeName = nodeName,
+                payoutAddress = cleanAddress,
+                minThresholdMicro = thresholdMicro,
+                syncIntervalMinutes = syncIntervalMinutes.coerceIn(5, 1440),
+                payoutEndpointUrl = validatedEndpoint,
+                autoSyncEnabled = true,
+                statusLabel = "Terjadwal tiap ${syncIntervalMinutes}m",
+            )
+        )
+        return Result.success(id)
+    }
+
+    suspend fun togglePayoutRuleAutoSync(rule: PayoutRuleEntity, enabled: Boolean) {
+        payoutDao.update(
+            rule.copy(
+                autoSyncEnabled = enabled,
+                statusLabel = if (enabled) "Auto-sync aktif (${rule.syncIntervalMinutes}m)" else "Dijeda",
+            )
+        )
+    }
+
+    suspend fun deletePayoutRule(id: Long) {
+        payoutDao.deleteById(id)
+    }
+
+    /**
+     * Checks each payout rule's connected NIS1 node and optional payout webhook
+     * endpoint in parallel, recording real HTTP latency and on-chain harvested XEM.
+     */
+    suspend fun syncAllPayoutRules(): Int = coroutineScope {
+        val rules = payoutDao.getAll()
+        if (rules.isEmpty()) return@coroutineScope 0
+        val jobs = rules.map { rule ->
+            async {
+                val targetUrl = rule.payoutEndpointUrl.ifBlank { rule.nodeUrl }
+                val pingRes = nisClient.pingPayoutEndpoint(targetUrl)
+                val harvestRes = nisClient.getHarvests(rule.nodeUrl, rule.payoutAddress)
+                val totalReward = harvestRes.getOrNull()?.sumOf { it.totalFee } ?: rule.trackedRewardMicro
+                val nowMs = System.currentTimeMillis()
+                val updated = pingRes.fold(
+                    onSuccess = { (code, latency) ->
+                        rule.copy(
+                            lastPingCode = code,
+                            lastPingLatencyMs = latency,
+                            lastCheckedMs = nowMs,
+                            trackedRewardMicro = totalReward,
+                            statusLabel = if (code in 200..299) {
+                                "Aktif · HTTP $code (${latency} ms)"
+                            } else {
+                                "Respon HTTP $code"
+                            },
+                        )
+                    },
+                    onFailure = {
+                        rule.copy(
+                            lastPingCode = 0,
+                            lastPingLatencyMs = 0L,
+                            lastCheckedMs = nowMs,
+                            trackedRewardMicro = totalReward,
+                            statusLabel = "Tidak terjangkau",
+                        )
+                    },
+                )
+                payoutDao.update(updated)
+            }
+        }
+        jobs.awaitAll()
+        rules.size
+    }
+
+    suspend fun saveServiceFeeConfig(
+        enabled: Boolean,
+        rawAddress: String,
+        mode: String,
+        percentValue: Double,
+        fixedXem: Double,
+        minXem: Double,
+        maxXem: Double,
+    ): Result<Unit> {
+        val cleanAddr = NemAddressValidator.normalizeAddress(rawAddress)
+        if (enabled && !NemAddressValidator.isValidAddress(cleanAddr)) {
+            return Result.failure(
+                IllegalArgumentException("Alamat penerima fee tidak valid. Harus 40 karakter Base32 diawali 'N' atau 'T'.")
+            )
+        }
+        if (cleanAddr.isNotEmpty() && !NemAddressValidator.isValidAddress(cleanAddr)) {
+            return Result.failure(
+                IllegalArgumentException("Format alamat penerima fee NEM tidak valid.")
+            )
+        }
+        val cleanMode = if (mode == "FIXED") "FIXED" else "PERCENT"
+        if (cleanMode == "PERCENT" && (percentValue <= 0.0 || percentValue > 5.0)) {
+            return Result.failure(
+                IllegalArgumentException("Persentase fee harus antara 0.01% hingga 5.0%.")
+            )
+        }
+        if (cleanMode == "FIXED" && (fixedXem < 0.01 || fixedXem > 1000.0)) {
+            return Result.failure(
+                IllegalArgumentException("Fee tetap harus antara 0.01 hingga 1000 XEM.")
+            )
+        }
+        if (minXem < 0.0 || maxXem < minXem) {
+            return Result.failure(
+                IllegalArgumentException("Batas maksimal fee harus >= batas minimal.")
+            )
+        }
+
+        val fixedMicro = (fixedXem * NemAddressValidator.MICRO_XEM_PER_XEM).toLong()
+        val minMicro = (minXem * NemAddressValidator.MICRO_XEM_PER_XEM).toLong()
+        val maxMicro = (maxXem * NemAddressValidator.MICRO_XEM_PER_XEM).toLong()
+        prefs.updateServiceFeeConfig(
+            enabled = enabled,
+            address = cleanAddr,
+            mode = cleanMode,
+            percent = percentValue,
+            fixedMicro = fixedMicro,
+            minMicro = minMicro,
+            maxMicro = maxMicro,
+        )
+        if (enabled && cleanAddr.isNotEmpty()) {
+            syncFeeCollectorReceipts()
+        }
+        return Result.success(Unit)
+    }
+
+    suspend fun recordServiceFeeDraft(
+        recipientAddress: String,
+        txAmountMicro: Long,
+        serviceFeeMicro: Long,
+        nisNetworkFeeMicro: Long,
+        network: String,
+        status: String = "DRAFT",
+        txHash: String = "",
+    ): Long {
+        val currentPrefs = prefs.preferences.first()
+        return feeLogDao.insert(
+            ServiceFeeLogEntity(
+                recipientAddress = NemAddressValidator.normalizeAddress(recipientAddress),
+                feeCollectorAddress = currentPrefs.serviceFeeAddress,
+                txAmountMicro = txAmountMicro,
+                serviceFeeMicro = serviceFeeMicro,
+                nisNetworkFeeMicro = nisNetworkFeeMicro,
+                network = network,
+                status = status,
+                txHash = txHash,
+            )
+        )
+    }
+
+    suspend fun deleteServiceFeeLog(id: Long) {
+        feeLogDao.deleteById(id)
+    }
+
+    /**
+     * Queries real incoming transfers on the configured fee collector address
+     * via the active NIS1 node to display verified on-chain fee revenue.
+     */
+    suspend fun syncFeeCollectorReceipts(): Result<Pair<Long, Int>> {
+        val currentPrefs = prefs.preferences.first()
+        val feeAddr = NemAddressValidator.normalizeAddress(currentPrefs.serviceFeeAddress)
+        if (!NemAddressValidator.isValidAddress(feeAddr)) {
+            return Result.failure(IllegalArgumentException("Alamat penerima fee belum diatur atau tidak valid."))
+        }
+        val activeUrl = currentPrefs.activeNodeUrl
+        val res = nisClient.getTransfers(activeUrl, feeAddr)
+        return res.map { pairs ->
+            val incoming = pairs.mapNotNull { pair ->
+                val tx = pair.transaction ?: return@mapNotNull null
+                val inner = tx.otherTrans
+                val recipient = NemAddressValidator.normalizeAddress(inner?.recipient ?: tx.recipient.orEmpty())
+                if (recipient == feeAddr) (inner?.amount ?: tx.amount ?: 0L) else null
+            }
+            val totalMicro = incoming.sum()
+            val count = incoming.size
+            prefs.updateVerifiedFeeStats(totalMicro, count, System.currentTimeMillis())
+            Pair(totalMicro, count)
+        }
+    }
+
+    private suspend fun activeNodeUrl(): String = prefs.preferences.first().activeNodeUrl
+
+    suspend fun lookupNamespace(fqn: String) = nisClient.lookupNamespace(activeNodeUrl(), fqn)
+
+    suspend fun getAccountNamespaces(address: String) =
+        nisClient.getAccountNamespaces(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+
+    suspend fun getOwnedMosaics(address: String) =
+        nisClient.getOwnedMosaics(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+
+    suspend fun getMosaicSupply(namespaceId: String, name: String) =
+        nisClient.getMosaicSupply(activeNodeUrl(), namespaceId, name)
+
+    suspend fun getAccountMosaicDefinitions(address: String) =
+        nisClient.getAccountMosaicDefinitions(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+
+    suspend fun getAccountFull(address: String) =
+        nisClient.getAccountFull(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+
+    suspend fun getUnconfirmedTransactions(address: String) =
+        nisClient.getUnconfirmedTransactions(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+
+    suspend fun getBlockAtHeight(height: Long) = nisClient.getBlockAtHeight(activeNodeUrl(), height)
+
+    suspend fun getTransactionByHash(hash: String) = nisClient.getTransactionByHash(activeNodeUrl(), hash)
+
+    suspend fun setLanguageCode(code: String) = prefs.setLanguageCode(code)
+
+    suspend fun setFiatCurrencyCode(code: String) = prefs.setFiatCurrencyCode(code)
+
+    suspend fun setScreenShieldEnabled(enabled: Boolean) = prefs.setScreenShieldEnabled(enabled)
+
+    suspend fun setThemeMode(mode: String) = prefs.setThemeMode(mode)
+
+    suspend fun savePasswordLock(hash: String, salt: String, biometricEnabled: Boolean) =
+        prefs.savePasswordLock(hash, salt, biometricEnabled)
+
+    suspend fun savePatternLock(hash: String, salt: String, biometricEnabled: Boolean) =
+        prefs.savePatternLock(hash, salt, biometricEnabled)
+
+    suspend fun saveBiometricOnlyLock() = prefs.saveBiometricOnlyLock()
+
+    suspend fun setLockBiometricEnabled(enabled: Boolean) = prefs.setLockBiometricEnabled(enabled)
+
+    suspend fun setAutoLockOnBackground(enabled: Boolean) = prefs.setAutoLockOnBackground(enabled)
+
+    suspend fun disableWalletLock() = prefs.disableWalletLock()
+
+    suspend fun saveCachedMarketPrices(
+        xemUsdPrice: Double,
+        change24h: Double,
+        fxRatesJson: String,
+        syncedAtMs: Long,
+    ) = prefs.updateCachedMarketPrices(xemUsdPrice, change24h, fxRatesJson, syncedAtMs)
+
+    suspend fun runDeepSecurityAudit(): com.example.core.security.SecurityAuditReport {
+        val currentPrefs = prefs.preferences.first()
+        val allNodes = nodeDao.getAll()
+        val allWallets = walletDao.getAll()
+        val activeNode = allNodes.firstOrNull { it.url == currentPrefs.activeNodeUrl }
+        return com.example.core.security.WalletSecurityAuditor.runDeepAudit(
+            keystoreVault = keystoreVault,
+            prefs = currentPrefs,
+            nodes = allNodes,
+            wallets = allWallets,
+            activeNode = activeNode,
+            allowBackupDisabled = true,
+        )
+    }
+}

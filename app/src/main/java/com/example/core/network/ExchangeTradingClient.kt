@@ -1,0 +1,505 @@
+package com.example.core.network
+
+import com.example.core.security.NemAddressValidator
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.Locale
+import java.util.TreeMap
+import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+enum class ExchangeId(val label: String, val baseUrl: String) {
+    POLONIEX("Poloniex", "https://api.poloniex.com"),
+    GATE_IO("Gate.io", "https://api.gateio.ws"),
+}
+
+data class ExchangeCredentials(
+    val apiKey: String,
+    val apiSecret: String,
+)
+
+data class ExchangeTicker(
+    val exchange: ExchangeId,
+    val symbol: String,
+    val lastPrice: String,
+    val high24h: String,
+    val low24h: String,
+    val changePercent24h: String,
+    val quoteVolume24h: String,
+)
+
+data class OrderBookEntry(
+    val price: String,
+    val quantity: String,
+)
+
+data class ExchangeOrderBook(
+    val asks: List<OrderBookEntry>,
+    val bids: List<OrderBookEntry>,
+)
+
+data class ExchangeBalance(
+    val currency: String,
+    val available: String,
+    val locked: String,
+)
+
+data class ExchangeOrder(
+    val orderId: String,
+    val symbol: String,
+    val side: String,
+    val type: String,
+    val price: String,
+    val quantity: String,
+    val status: String,
+)
+
+/**
+ * Live REST API trading client for Poloniex (v3 HMAC-SHA256) and Gate.io (v4 HMAC-SHA512).
+ * Security controls:
+ * - Strict HTTPS host allowlist (`api.poloniex.com`, `api.gateio.ws`)
+ * - No request/header logging to avoid leaking API secrets or signatures
+ * - Credentials exist in memory only while signing a user-initiated request
+ */
+class ExchangeTradingClient {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(6_000, TimeUnit.MILLISECONDS)
+        .readTimeout(9_000, TimeUnit.MILLISECONDS)
+        .writeTimeout(9_000, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val moshi = Moshi.Builder().build()
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+    )
+    private val listAdapter = moshi.adapter<List<Map<String, Any?>>>(
+        Types.newParameterizedType(
+            List::class.java,
+            Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+        )
+    )
+
+    companion object {
+        fun signPoloniexV3(
+            method: String,
+            path: String,
+            queryParams: Map<String, String> = emptyMap(),
+            bodyJson: String? = null,
+            timestampMs: String,
+            secret: String,
+        ): String {
+            val sorted = TreeMap<String, String>()
+            sorted.putAll(queryParams)
+            if (!bodyJson.isNullOrEmpty()) {
+                sorted["requestBody"] = bodyJson
+            }
+            sorted["signTimestamp"] = timestampMs
+            val paramString = sorted.entries.joinToString("&") { "${it.key}=${it.value}" }
+            val payload = "${method.uppercase(Locale.US)}\n$path\n$paramString"
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+            val sigBytes = mac.doFinal(payload.toByteArray(Charsets.UTF_8))
+            return Base64.getEncoder().encodeToString(sigBytes)
+        }
+
+        fun signGateIoV4(
+            method: String,
+            path: String,
+            queryString: String,
+            bodyJson: String,
+            timestampSec: String,
+            secret: String,
+        ): String {
+            val bodyHash = sha512Hex(bodyJson)
+            val payload = "${method.uppercase(Locale.US)}\n$path\n$queryString\n$bodyHash\n$timestampSec"
+            val mac = Mac.getInstance("HmacSHA512")
+            mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA512"))
+            val sigBytes = mac.doFinal(payload.toByteArray(Charsets.UTF_8))
+            return sigBytes.joinToString("") { String.format(Locale.US, "%02x", it) }
+        }
+
+        fun sha512Hex(input: String): String {
+            val md = MessageDigest.getInstance("SHA-512")
+            val digest = md.digest(input.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { String.format(Locale.US, "%02x", it) }
+        }
+    }
+
+    suspend fun fetchTicker(exchange: ExchangeId, rawSymbol: String): Result<ExchangeTicker> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val symbol = normalizePair(rawSymbol)
+                when (exchange) {
+                    ExchangeId.POLONIEX -> {
+                        val url = validatedUrl("${exchange.baseUrl}/markets/$symbol/ticker24h")
+                        val body = executeGet(url)
+                        val obj = mapAdapter.fromJson(body) ?: error("Respon ticker Poloniex kosong")
+                        val close = (obj["close"] as? String) ?: "0"
+                        val open = (obj["open"] as? String)?.toDoubleOrNull() ?: 0.0
+                        val closeNum = close.toDoubleOrNull() ?: 0.0
+                        val chgPct = if (open > 0) String.format(Locale.US, "%.2f", ((closeNum - open) / open) * 100.0) else "0.00"
+                        ExchangeTicker(
+                            exchange = exchange,
+                            symbol = symbol,
+                            lastPrice = close,
+                            high24h = (obj["high"] as? String) ?: "0",
+                            low24h = (obj["low"] as? String) ?: "0",
+                            changePercent24h = chgPct,
+                            quoteVolume24h = (obj["amount"] as? String) ?: "0",
+                        )
+                    }
+                    ExchangeId.GATE_IO -> {
+                        val url = validatedUrl("${exchange.baseUrl}/api/v4/spot/tickers?currency_pair=$symbol")
+                        val body = executeGet(url)
+                        val list = listAdapter.fromJson(body).orEmpty()
+                        val obj = list.firstOrNull() ?: error("Pasangan $symbol tidak ditemukan di Gate.io")
+                        ExchangeTicker(
+                            exchange = exchange,
+                            symbol = symbol,
+                            lastPrice = (obj["last"] as? String) ?: "0",
+                            high24h = (obj["high_24h"] as? String) ?: "0",
+                            low24h = (obj["low_24h"] as? String) ?: "0",
+                            changePercent24h = (obj["change_percentage"] as? String) ?: "0.00",
+                            quoteVolume24h = (obj["quote_volume"] as? String) ?: "0",
+                        )
+                    }
+                }
+            }
+        }
+
+    suspend fun fetchOrderBook(exchange: ExchangeId, rawSymbol: String): Result<ExchangeOrderBook> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val symbol = normalizePair(rawSymbol)
+                when (exchange) {
+                    ExchangeId.POLONIEX -> {
+                        val url = validatedUrl("${exchange.baseUrl}/markets/$symbol/orderBook?limit=8")
+                        val body = executeGet(url)
+                        val obj = mapAdapter.fromJson(body) ?: error("Order book Poloniex kosong")
+                        @Suppress("UNCHECKED_CAST")
+                        val asksRaw = (obj["asks"] as? List<Any?>).orEmpty()
+                        @Suppress("UNCHECKED_CAST")
+                        val bidsRaw = (obj["bids"] as? List<Any?>).orEmpty()
+                        ExchangeOrderBook(
+                            asks = parseFlatPairs(asksRaw),
+                            bids = parseFlatPairs(bidsRaw),
+                        )
+                    }
+                    ExchangeId.GATE_IO -> {
+                        val url = validatedUrl("${exchange.baseUrl}/api/v4/spot/order_book?currency_pair=$symbol&limit=8")
+                        val body = executeGet(url)
+                        val obj = mapAdapter.fromJson(body) ?: error("Order book Gate.io kosong")
+                        @Suppress("UNCHECKED_CAST")
+                        val asksRaw = (obj["asks"] as? List<List<String>>).orEmpty()
+                        @Suppress("UNCHECKED_CAST")
+                        val bidsRaw = (obj["bids"] as? List<List<String>>).orEmpty()
+                        ExchangeOrderBook(
+                            asks = asksRaw.mapNotNull { if (it.size >= 2) OrderBookEntry(it[0], it[1]) else null },
+                            bids = bidsRaw.mapNotNull { if (it.size >= 2) OrderBookEntry(it[0], it[1]) else null },
+                        )
+                    }
+                }
+            }
+        }
+
+    suspend fun fetchBalances(exchange: ExchangeId, creds: ExchangeCredentials): Result<List<ExchangeBalance>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                when (exchange) {
+                    ExchangeId.POLONIEX -> {
+                        val path = "/accounts/balances"
+                        val ts = System.currentTimeMillis().toString()
+                        val sig = signPoloniexV3("GET", path, emptyMap(), null, ts, creds.apiSecret)
+                        val req = Request.Builder()
+                            .url(validatedUrl("${exchange.baseUrl}$path"))
+                            .header("key", creds.apiKey)
+                            .header("signTimestamp", ts)
+                            .header("signature", sig)
+                            .get()
+                            .build()
+                        val body = executeRequest(req)
+                        val accounts = listAdapter.fromJson(body).orEmpty()
+                        val out = mutableListOf<ExchangeBalance>()
+                        for (acc in accounts) {
+                            @Suppress("UNCHECKED_CAST")
+                            val bals = (acc["balances"] as? List<Map<String, Any?>>).orEmpty()
+                            for (b in bals) {
+                                val avail = (b["available"] as? String) ?: "0"
+                                val hold = (b["hold"] as? String) ?: "0"
+                                if ((avail.toDoubleOrNull() ?: 0.0) > 0.0 || (hold.toDoubleOrNull() ?: 0.0) > 0.0) {
+                                    out += ExchangeBalance(
+                                        currency = (b["currency"] as? String) ?: "?",
+                                        available = avail,
+                                        locked = hold,
+                                    )
+                                }
+                            }
+                        }
+                        out.sortedByDescending { it.available.toDoubleOrNull() ?: 0.0 }
+                    }
+                    ExchangeId.GATE_IO -> {
+                        val path = "/api/v4/spot/accounts"
+                        val ts = (System.currentTimeMillis() / 1000L).toString()
+                        val sig = signGateIoV4("GET", path, "", "", ts, creds.apiSecret)
+                        val req = Request.Builder()
+                            .url(validatedUrl("${exchange.baseUrl}$path"))
+                            .header("KEY", creds.apiKey)
+                            .header("Timestamp", ts)
+                            .header("SIGN", sig)
+                            .get()
+                            .build()
+                        val body = executeRequest(req)
+                        val list = listAdapter.fromJson(body).orEmpty()
+                        list.mapNotNull { b ->
+                            val avail = (b["available"] as? String) ?: "0"
+                            val locked = (b["locked"] as? String) ?: "0"
+                            if ((avail.toDoubleOrNull() ?: 0.0) > 0.0 || (locked.toDoubleOrNull() ?: 0.0) > 0.0) {
+                                ExchangeBalance(
+                                    currency = (b["currency"] as? String) ?: "?",
+                                    available = avail,
+                                    locked = locked,
+                                )
+                            } else null
+                        }.sortedByDescending { it.available.toDoubleOrNull() ?: 0.0 }
+                    }
+                }
+            }
+        }
+
+    suspend fun fetchOpenOrders(
+        exchange: ExchangeId,
+        creds: ExchangeCredentials,
+        rawSymbol: String,
+    ): Result<List<ExchangeOrder>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val symbol = normalizePair(rawSymbol)
+            when (exchange) {
+                ExchangeId.POLONIEX -> {
+                    val path = "/orders"
+                    val q = mapOf("symbol" to symbol)
+                    val ts = System.currentTimeMillis().toString()
+                    val sig = signPoloniexV3("GET", path, q, null, ts, creds.apiSecret)
+                    val req = Request.Builder()
+                        .url(validatedUrl("${exchange.baseUrl}$path?symbol=$symbol"))
+                        .header("key", creds.apiKey)
+                        .header("signTimestamp", ts)
+                        .header("signature", sig)
+                        .get()
+                        .build()
+                    val list = listAdapter.fromJson(executeRequest(req)).orEmpty()
+                    list.map { o ->
+                        ExchangeOrder(
+                            orderId = (o["id"] as? String) ?: "",
+                            symbol = (o["symbol"] as? String) ?: symbol,
+                            side = (o["side"] as? String) ?: "",
+                            type = (o["type"] as? String) ?: "",
+                            price = (o["price"] as? String) ?: "MARKET",
+                            quantity = (o["quantity"] as? String) ?: (o["amount"] as? String) ?: "0",
+                            status = (o["state"] as? String) ?: "NEW",
+                        )
+                    }
+                }
+                ExchangeId.GATE_IO -> {
+                    val path = "/api/v4/spot/orders"
+                    val qs = "currency_pair=$symbol&status=open"
+                    val ts = (System.currentTimeMillis() / 1000L).toString()
+                    val sig = signGateIoV4("GET", path, qs, "", ts, creds.apiSecret)
+                    val req = Request.Builder()
+                        .url(validatedUrl("${exchange.baseUrl}$path?$qs"))
+                        .header("KEY", creds.apiKey)
+                        .header("Timestamp", ts)
+                        .header("SIGN", sig)
+                        .get()
+                        .build()
+                    val list = listAdapter.fromJson(executeRequest(req)).orEmpty()
+                    list.map { o ->
+                        ExchangeOrder(
+                            orderId = (o["id"] as? String) ?: "",
+                            symbol = (o["currency_pair"] as? String) ?: symbol,
+                            side = ((o["side"] as? String) ?: "").uppercase(Locale.US),
+                            type = ((o["type"] as? String) ?: "").uppercase(Locale.US),
+                            price = (o["price"] as? String) ?: "MARKET",
+                            quantity = (o["amount"] as? String) ?: "0",
+                            status = ((o["status"] as? String) ?: "OPEN").uppercase(Locale.US),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun placeOrder(
+        exchange: ExchangeId,
+        creds: ExchangeCredentials,
+        rawSymbol: String,
+        side: String, // "BUY" or "SELL"
+        type: String, // "LIMIT" or "MARKET"
+        price: String?,
+        quantity: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val symbol = normalizePair(rawSymbol)
+            val normSide = side.uppercase(Locale.US)
+            val normType = type.uppercase(Locale.US)
+            require(normSide == "BUY" || normSide == "SELL") { "Sisi order harus BUY atau SELL" }
+            require(normType == "LIMIT" || normType == "MARKET") { "Tipe order harus LIMIT atau MARKET" }
+            val qtyVal = quantity.toDoubleOrNull()
+            require(qtyVal != null && qtyVal > 0.0) { "Jumlah order tidak valid" }
+            if (normType == "LIMIT") {
+                val pVal = price?.toDoubleOrNull()
+                require(pVal != null && pVal > 0.0) { "Harga limit tidak valid" }
+            }
+
+            when (exchange) {
+                ExchangeId.POLONIEX -> {
+                    val path = "/orders"
+                    val payloadMap = linkedMapOf<String, Any>(
+                        "symbol" to symbol,
+                        "side" to normSide,
+                        "type" to normType,
+                    )
+                    if (normType == "LIMIT") {
+                        payloadMap["price"] = price.orEmpty()
+                        payloadMap["quantity"] = quantity
+                    } else if (normSide == "BUY") {
+                        payloadMap["amount"] = quantity
+                    } else {
+                        payloadMap["quantity"] = quantity
+                    }
+                    val bodyJson = mapAdapter.toJson(payloadMap)
+                    val ts = System.currentTimeMillis().toString()
+                    val sig = signPoloniexV3("POST", path, emptyMap(), bodyJson, ts, creds.apiSecret)
+                    val req = Request.Builder()
+                        .url(validatedUrl("${exchange.baseUrl}$path"))
+                        .header("key", creds.apiKey)
+                        .header("signTimestamp", ts)
+                        .header("signature", sig)
+                        .post(bodyJson.toRequestBody(jsonMediaType))
+                        .build()
+                    val res = mapAdapter.fromJson(executeRequest(req)).orEmpty()
+                    (res["id"] as? String) ?: "OK"
+                }
+                ExchangeId.GATE_IO -> {
+                    val path = "/api/v4/spot/orders"
+                    val payloadMap = linkedMapOf<String, Any>(
+                        "currency_pair" to symbol,
+                        "side" to normSide.lowercase(Locale.US),
+                        "type" to normType.lowercase(Locale.US),
+                        "amount" to quantity,
+                    )
+                    if (normType == "LIMIT") {
+                        payloadMap["price"] = price.orEmpty()
+                        payloadMap["time_in_force"] = "gtc"
+                    } else {
+                        payloadMap["time_in_force"] = "ioc"
+                    }
+                    val bodyJson = mapAdapter.toJson(payloadMap)
+                    val ts = (System.currentTimeMillis() / 1000L).toString()
+                    val sig = signGateIoV4("POST", path, "", bodyJson, ts, creds.apiSecret)
+                    val req = Request.Builder()
+                        .url(validatedUrl("${exchange.baseUrl}$path"))
+                        .header("KEY", creds.apiKey)
+                        .header("Timestamp", ts)
+                        .header("SIGN", sig)
+                        .post(bodyJson.toRequestBody(jsonMediaType))
+                        .build()
+                    val res = mapAdapter.fromJson(executeRequest(req)).orEmpty()
+                    (res["id"] as? String) ?: "OK"
+                }
+            }
+        }
+    }
+
+    suspend fun cancelOrder(
+        exchange: ExchangeId,
+        creds: ExchangeCredentials,
+        orderId: String,
+        rawSymbol: String,
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val symbol = normalizePair(rawSymbol)
+            val safeId = orderId.trim()
+            require(safeId.isNotEmpty() && safeId.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
+                "ID order tidak valid"
+            }
+            when (exchange) {
+                ExchangeId.POLONIEX -> {
+                    val path = "/orders/$safeId"
+                    val ts = System.currentTimeMillis().toString()
+                    val sig = signPoloniexV3("DELETE", path, emptyMap(), null, ts, creds.apiSecret)
+                    val req = Request.Builder()
+                        .url(validatedUrl("${exchange.baseUrl}$path"))
+                        .header("key", creds.apiKey)
+                        .header("signTimestamp", ts)
+                        .header("signature", sig)
+                        .delete()
+                        .build()
+                    executeRequest(req)
+                    true
+                }
+                ExchangeId.GATE_IO -> {
+                    val path = "/api/v4/spot/orders/$safeId"
+                    val qs = "currency_pair=$symbol"
+                    val ts = (System.currentTimeMillis() / 1000L).toString()
+                    val sig = signGateIoV4("DELETE", path, qs, "", ts, creds.apiSecret)
+                    val req = Request.Builder()
+                        .url(validatedUrl("${exchange.baseUrl}$path?$qs"))
+                        .header("KEY", creds.apiKey)
+                        .header("Timestamp", ts)
+                        .header("SIGN", sig)
+                        .delete()
+                        .build()
+                    executeRequest(req)
+                    true
+                }
+            }
+        }
+    }
+
+    private fun normalizePair(raw: String): String {
+        val clean = raw.trim().uppercase(Locale.US).replace("/", "_").replace("-", "_")
+        require(Regex("^[A-Z0-9]{2,10}_[A-Z0-9]{2,10}$").matches(clean)) {
+            "Format pair harus seperti XEM_USDT"
+        }
+        return clean
+    }
+
+    private fun validatedUrl(url: String): String =
+        NemAddressValidator.validateExchangeUrl(url).getOrThrow()
+
+    private fun executeGet(url: String): String =
+        executeRequest(Request.Builder().url(url).header("Accept", "application/json").get().build())
+
+    private fun executeRequest(request: Request): String {
+        httpClient.newCall(request).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val safeMsg = body.take(180).ifBlank { "HTTP ${resp.code}" }
+                throw IllegalStateException("Exchange HTTP ${resp.code}: $safeMsg")
+            }
+            return body
+        }
+    }
+
+    private fun parseFlatPairs(raw: List<Any?>): List<OrderBookEntry> {
+        val out = mutableListOf<OrderBookEntry>()
+        var i = 0
+        while (i + 1 < raw.size) {
+            val price = raw[i]?.toString() ?: ""
+            val qty = raw[i + 1]?.toString() ?: ""
+            if (price.isNotEmpty() && qty.isNotEmpty()) out += OrderBookEntry(price, qty)
+            i += 2
+        }
+        return out
+    }
+}
