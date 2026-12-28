@@ -28,31 +28,37 @@ permissions:
 
 jobs:
   build-apk:
-    name: Test & Build Debug APK
+    name: Build Debug APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+          java-version: "21"
 
       - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses > /dev/null || true
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "Using Android SDK at: $SDK_DIR"
+          SDKMANAGER=$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          else
+            echo "Warning: sdkmanager not found; continuing with preinstalled SDK"
+          fi
 
       - name: Prepare debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-            echo "Decoded debug.keystore from debug.keystore.base64"
-          elif [ ! -f debug.keystore ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || true
+          fi
+          if [ ! -s debug.keystore ]; then
+            rm -f debug.keystore
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -63,16 +69,32 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
             echo "Generated temporary debug.keystore"
+          else
+            echo "Decoded debug.keystore successfully ($(wc -c < debug.keystore) bytes)"
           fi
-
-      - name: Ensure Gradle wrapper is executable
-        run: chmod +x gradlew
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
-      - name: Run unit tests & build Debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - name: Build Debug APK
+        run: |
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+          else
+            echo "Gradle wrapper JAR missing; using preinstalled Gradle 9.3.1"
+            gradle :app:assembleDebug --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+          fi
+
+      - name: Run unit tests
+        run: |
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+          else
+            gradle :app:testDebugUnitTest --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+          fi
 
       - name: Rename APK for easy download
         run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.0.apk
