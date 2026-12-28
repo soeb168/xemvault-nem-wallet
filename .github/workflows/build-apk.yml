@@ -113,11 +113,11 @@ jobs:
           if-no-files-found: error
 
       - name: Publish APK to GitHub Releases
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
-          name: XemVault ${{ inputs.release_tag || github.ref_name }}
+          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.0.0' }}
+          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.0.0' }}
           body: "Build APK otomatis XemVault NEM (XEM) Wallet dari GitHub Actions."
           files: app/build/outputs/apk/debug/XemVault-v1.0.apk
           make_latest: "true"
