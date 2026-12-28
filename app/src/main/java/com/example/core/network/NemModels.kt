@@ -144,6 +144,20 @@ data class NisAnnounceResponse(
     val transactionHash: NisHash? = null,
 )
 
+@JsonClass(generateAdapter = true)
+data class NisNetworkTimeResponse(
+    val sendTimeStamp: Long = 0L,
+    val receiveTimeStamp: Long = 0L,
+)
+
+@JsonClass(generateAdapter = true)
+data class NisErrorResponse(
+    val timeStamp: Long = 0L,
+    val error: String? = null,
+    val message: String? = null,
+    val status: Int = 0,
+)
+
 data class SeedNode(
     val name: String,
     val url: String,

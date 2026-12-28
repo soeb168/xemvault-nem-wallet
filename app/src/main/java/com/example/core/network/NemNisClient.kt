@@ -23,6 +23,53 @@ data class NodeProbeResult(
 )
 
 /**
+ * Thrown when a NEM NIS1 node returns a deterministic validation or HTTP 4xx rejection.
+ * Callers should NOT retry the exact same signed payload on another node for these errors.
+ */
+class NisRejectionException(
+    val code: Int,
+    val rawMessage: String?,
+    message: String,
+) : IOException(message)
+
+object NisErrorMapper {
+    fun formatRejection(rawMessage: String?, code: Int = 0): String {
+        val raw = rawMessage.orEmpty().trim()
+        val upper = raw.uppercase()
+        return when {
+            upper.contains("TIMESTAMP_TOO_FAR_IN_FUTURE") ->
+                "Waktu transaksi terlalu maju dari jam jaringan node. Pastikan waktu perangkat sinkron atau gunakan tombol Ambil Waktu Node."
+            upper.contains("PAST_DEADLINE") || upper.contains("TOO_FAR_IN_PAST") ->
+                "Batas waktu (deadline) transaksi sudah kedaluwarsa. Silakan buat ulang atau perpanjang deadline."
+            upper.contains("SIGNATURE_NOT_VERIFIABLE") ->
+                "Tanda tangan kriptografi tidak valid atau tidak cocok dengan pengirim/jaringan."
+            upper.contains("INSUFFICIENT_FEE") ->
+                "Biaya jaringan NIS1 kurang dari minimum yang diminta node."
+            upper.contains("INSUFFICIENT_BALANCE") ->
+                "Saldo XEM akun pengirim tidak mencukupi (termasuk biaya jaringan)."
+            upper.contains("WRONG_NETWORK") || upper.contains("INVALID_VERSION") ->
+                "Jaringan transaksi (Mainnet/Testnet) tidak cocok dengan node tujuan."
+            upper.contains("MESSAGE_TOO_LARGE") ->
+                "Pesan transaksi melebihi batas maksimum 1024 byte."
+            upper.contains("DESTINATION_EMPTY") || upper.contains("INVALID_ADDRESS") ->
+                "Alamat penerima tidak valid menurut node NIS1."
+            upper.contains("TRANSACTION_CACHE_TOO_FULL") ->
+                "Cache transaksi node sedang penuh. Coba lagi sebentar atau ganti node."
+            upper.contains("SELF_SIGNED") || upper.contains("NOT_ALLOWED") ->
+                "Transaksi tidak diizinkan oleh node ini."
+            upper.contains("UNKNOWN_ERROR") ->
+                "Node mengalami kesalahan internal (FAILURE_UNKNOWN_ERROR). Coba node lain."
+            raw.isNotBlank() ->
+                if (code != 0) "$raw (kode $code)" else raw
+            code != 0 ->
+                "Transaksi ditolak node (kode $code)."
+            else ->
+                "Transaksi ditolak node."
+        }
+    }
+}
+
+/**
  * Lightweight, real NEM NIS1 REST client powered by OkHttp + Moshi.
  * Dynamically targets any selected node URL with tight timeouts for fast failover.
  * Never logs private keys, signatures, or sensitive payloads.
@@ -54,6 +101,8 @@ class NemNisClient {
     private val harvestsAdapter = moshi.adapter(NisHarvestsResponse::class.java)
     private val announceReqAdapter = moshi.adapter(NisAnnounceRequest::class.java)
     private val announceResAdapter = moshi.adapter(NisAnnounceResponse::class.java)
+    private val networkTimeAdapter = moshi.adapter(NisNetworkTimeResponse::class.java)
+    private val errorResAdapter = moshi.adapter(NisErrorResponse::class.java)
     private val namespaceInfoAdapter = moshi.adapter(NisNamespaceInfo::class.java)
     private val namespacePageAdapter = moshi.adapter(NisNamespacePageResponse::class.java)
     private val namespaceWrappedAdapter = moshi.adapter(NisNamespacePageWrappedResponse::class.java)
@@ -192,6 +241,26 @@ class NemNisClient {
             }
         }
 
+    /**
+     * Fetches the synchronized NEM network time (seconds since NEM Genesis Epoch)
+     * from the node's `/time-sync/network-time` endpoint.
+     */
+    suspend fun getNetworkTimeSeconds(baseUrl: String): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${baseUrl.trimEnd('/')}/time-sync/network-time"
+            val req = Request.Builder().url(url).get().build()
+            probeClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} saat sinkron waktu node")
+                val body = resp.body?.string().orEmpty()
+                val parsed = networkTimeAdapter.fromJson(body)
+                    ?: throw IOException("Respon waktu jaringan kosong")
+                val ms = if (parsed.receiveTimeStamp > 0L) parsed.receiveTimeStamp else parsed.sendTimeStamp
+                require(ms > 0L) { "Timestamp jaringan node tidak valid" }
+                ms / 1000L
+            }
+        }
+    }
+
     suspend fun announceTransaction(
         baseUrl: String,
         dataHex: String,
@@ -206,9 +275,22 @@ class NemNisClient {
             httpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IOException("Gagal broadcast (HTTP ${resp.code}): ${body.take(120)}")
+                    val errMsg = runCatching { errorResAdapter.fromJson(body)?.message }.getOrNull()
+                        ?: runCatching { announceResAdapter.fromJson(body)?.message }.getOrNull()
+                    if (resp.code in 400..499) {
+                        val readable = NisErrorMapper.formatRejection(errMsg ?: body.take(120), resp.code)
+                        throw NisRejectionException(resp.code, errMsg, readable)
+                    }
+                    throw IOException("Gagal broadcast (HTTP ${resp.code}): ${errMsg ?: body.take(120)}")
                 }
-                announceResAdapter.fromJson(body) ?: throw IOException("Respon announce tidak valid")
+                val parsed = announceResAdapter.fromJson(body)
+                    ?: throw IOException("Respon announce tidak valid")
+                if (parsed.code != 1) {
+                    val readable = NisErrorMapper.formatRejection(parsed.message, parsed.code)
+                    parsed.copy(message = readable)
+                } else {
+                    parsed
+                }
             }
         }
     }

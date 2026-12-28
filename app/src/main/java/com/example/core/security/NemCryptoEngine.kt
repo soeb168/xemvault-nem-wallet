@@ -22,6 +22,21 @@ data class SignedNemTransaction(
     val feeMicro: Long,
     val nemTimestamp: Long,
     val deadline: Long,
+) {
+    fun toAnnounceJson(): String =
+        """{"data":"$dataHex","signature":"$signatureHex"}"""
+}
+
+data class ParsedTransferSummary(
+    val network: NemNetwork,
+    val signerPublicKeyHex: String,
+    val recipientAddress: String,
+    val amountMicro: Long,
+    val feeMicro: Long,
+    val nemTimestamp: Long,
+    val deadline: Long,
+    val plainMessage: String,
+    val signatureValid: Boolean,
 )
 
 /**
@@ -61,9 +76,14 @@ object NemCryptoEngine {
         }
     }
 
+    fun normalizePrivateKeyHex(rawHex: String): String {
+        val clean = rawHex.trim().removePrefix("0x").removePrefix("0X")
+        return if (clean.length == 66 && clean.startsWith("00")) clean.substring(2) else clean
+    }
+
     fun deriveFromPrivateKeyHex(rawHex: String, network: NemNetwork): Result<GeneratedNemWallet> =
         runCatching {
-            val clean = rawHex.trim().removePrefix("0x").removePrefix("0X")
+            val clean = normalizePrivateKeyHex(rawHex)
             require(clean.length == 64 && clean.all { it.digitToIntOrNull(16) != null }) {
                 "Private key hex harus tepat 64 karakter heksadesimal"
             }
@@ -218,12 +238,14 @@ object NemCryptoEngine {
             "Alamat penerima tidak valid untuk jaringan ${network.label}"
         }
         require(amountMicro > 0L) { "Jumlah XEM harus lebih dari 0" }
-        require(feeMicro > 0L) { "Biaya jaringan tidak valid" }
+        val minFee = NemAddressValidator.calculateNis1FeeMicro(amountMicro, plainMessage)
+        require(feeMicro >= minFee) { "Biaya jaringan kurang dari minimum NIS1 (${NemAddressValidator.formatMicroXem(minFee, 6, true)})" }
+        require(nemTimestamp > 0L) { "Timestamp NEM tidak valid" }
 
         val messageBytes = plainMessage.toByteArray(Charsets.UTF_8)
         require(messageBytes.size <= 1024) { "Pesan transaksi maksimal 1024 byte" }
 
-        val privBytes = hexToBytes(privateKeyHex.trim())
+        val privBytes = hexToBytes(normalizePrivateKeyHex(privateKeyHex))
         try {
             require(privBytes.size == 32) { "Private key harus 32 byte" }
             val wallet = deriveFromPrivateKeyBytes(privBytes, network)
@@ -338,6 +360,72 @@ object NemCryptoEngine {
         val rhs = ed25519EncodePublicKey(pointAdd(rPoint, ed25519ScalarMult(aPoint, k)))
         return lhs.contentEquals(rhs)
     }
+
+    /**
+     * Parses a serialized NEM NIS1 Transfer Transaction (type 0x0101, version 1)
+     * and verifies its detached Ed25519-Keccak signature locally before broadcast.
+     */
+    fun verifySignedTransfer(dataHex: String, signatureHex: String): Result<ParsedTransferSummary> =
+        runCatching {
+            val cleanData = dataHex.trim().removePrefix("0x").removePrefix("0X")
+            val cleanSig = signatureHex.trim().removePrefix("0x").removePrefix("0X")
+            require(NemAddressValidator.isValidHexPayload(cleanData)) { "Data transaksi hex tidak valid" }
+            require(NemAddressValidator.isValidHexPayload(cleanSig)) { "Signature hex tidak valid" }
+            val txBytes = hexToBytes(cleanData)
+            val sigBytes = hexToBytes(cleanSig)
+            require(sigBytes.size == 64) { "Panjang signature harus tepat 64 byte (128 hex)" }
+            require(txBytes.size >= 116) { "Payload transaksi terlalu pendek untuk NIS1 Transfer" }
+
+            val buf = ByteBuffer.wrap(txBytes).order(ByteOrder.LITTLE_ENDIAN)
+            val txType = buf.int
+            require(txType == TX_TYPE_TRANSFER) { "Hanya transaksi Transfer NIS1 (0x0101) yang didukung untuk pratinjau lokal" }
+            val version = buf.int
+            val network = when (version) {
+                0x68000001, 0x68000002 -> NemNetwork.MAINNET
+                0x98000001.toInt(), 0x98000002.toInt() -> NemNetwork.TESTNET
+                else -> throw IllegalArgumentException("Versi jaringan transaksi tidak dikenali")
+            }
+            val timeStamp = buf.int.toLong() and 0xFFFFFFFFL
+            val signerLen = buf.int
+            require(signerLen == 32 && buf.remaining() >= 32) { "Public key pengirim tidak valid" }
+            val signerBytes = ByteArray(32)
+            buf.get(signerBytes)
+            val feeMicro = buf.long
+            val deadline = buf.int.toLong() and 0xFFFFFFFFL
+            val recipientLen = buf.int
+            require(recipientLen == 40 && buf.remaining() >= 40) { "Alamat penerima tidak valid" }
+            val recipientBytes = ByteArray(40)
+            buf.get(recipientBytes)
+            val recipientAddress = String(recipientBytes, Charsets.US_ASCII)
+            val amountMicro = buf.long
+            val msgFieldLen = buf.int
+            require(msgFieldLen >= 0 && buf.remaining() >= msgFieldLen) { "Panjang pesan tidak valid" }
+            val plainMessage = if (msgFieldLen == 0) {
+                ""
+            } else {
+                require(msgFieldLen >= 8) { "Format pesan transaksi tidak valid" }
+                val msgType = buf.int
+                val payloadLen = buf.int
+                require(payloadLen >= 0 && payloadLen == msgFieldLen - 8 && buf.remaining() >= payloadLen) {
+                    "Panjang payload pesan tidak cocok"
+                }
+                val payload = ByteArray(payloadLen)
+                buf.get(payload)
+                if (msgType == 1) String(payload, Charsets.UTF_8) else "(pesan terenkripsi/hex)"
+            }
+            val sigValid = verifyNemSignature(signerBytes, txBytes, sigBytes)
+            ParsedTransferSummary(
+                network = network,
+                signerPublicKeyHex = bytesToHex(signerBytes),
+                recipientAddress = recipientAddress,
+                amountMicro = amountMicro,
+                feeMicro = feeMicro,
+                nemTimestamp = timeStamp,
+                deadline = deadline,
+                plainMessage = plainMessage,
+                signatureValid = sigValid,
+            )
+        }
 
     private fun ed25519ScalarMult(point: ExtPoint, scalar: BigInteger): ExtPoint {
         var result = ExtPoint(BigInteger.ZERO, BigInteger.ONE, BigInteger.ONE, BigInteger.ZERO)

@@ -4,11 +4,14 @@ import com.example.core.network.NemNisClient
 import com.example.core.network.NemScanNodeFetcher
 import com.example.core.network.NemSeedNodes
 import com.example.core.network.NisAnnounceResponse
+import com.example.core.network.NisErrorMapper
+import com.example.core.network.NisRejectionException
 import com.example.core.network.NisTransactionMetaPair
 import com.example.core.security.KeystoreVault
 import com.example.core.security.NemAddressValidator
 import com.example.core.security.NemCryptoEngine
 import com.example.core.security.NemNetwork
+import com.example.core.security.SignedNemTransaction
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -582,6 +585,78 @@ class XemRepository(
         return Result.success(cleanLabel)
     }
 
+    private suspend fun getBroadcastCandidates(
+        targetNetwork: String,
+        preferredUrl: String,
+    ): List<NodeEntity> {
+        val all = nodeDao.getAll()
+        val sameNetwork = all.filter { it.network.equals(targetNetwork, ignoreCase = true) }
+        val pool = sameNetwork.ifEmpty {
+            listOfNotNull(nodeDao.getByUrl(preferredUrl))
+        }
+        return pool.sortedWith(
+            compareByDescending<NodeEntity> { it.url == preferredUrl }
+                .thenByDescending { it.online }
+                .thenBy { !it.isTls }
+                .thenBy { if (it.latencyMs > 0L) it.latencyMs else Long.MAX_VALUE }
+        )
+    }
+
+    /**
+     * Queries `/time-sync/network-time` from same-network nodes and subtracts a 5s safety margin
+     * so transactions never trigger FAILURE_TIMESTAMP_TOO_FAR_IN_FUTURE.
+     */
+    suspend fun resolveNetworkTimeSeconds(
+        networkName: String? = null,
+        useFallbackClock: Boolean = true,
+    ): Result<Long> {
+        val currentPrefs = prefs.preferences.first()
+        val targetNet = networkName ?: currentPrefs.selectedNetwork
+        val candidates = getBroadcastCandidates(targetNet, currentPrefs.activeNodeUrl)
+        for (node in candidates.take(3)) {
+            val timeRes = nisClient.getNetworkTimeSeconds(node.url)
+            if (timeRes.isSuccess) {
+                val safeSeconds = (timeRes.getOrThrow() - 5L).coerceAtLeast(1L)
+                return Result.success(safeSeconds)
+            }
+        }
+        return if (useFallbackClock) {
+            val localFallback = ((System.currentTimeMillis() / 1000L) - NemAddressValidator.NEM_EPOCH_UNIX_SECONDS - 30L)
+                .coerceAtLeast(1L)
+            Result.success(localFallback)
+        } else {
+            Result.failure(IllegalStateException("Tidak bisa mengambil waktu jaringan dari node $targetNet."))
+        }
+    }
+
+    private suspend fun announceWithFailover(
+        targetNetwork: String,
+        dataHex: String,
+        signatureHex: String,
+    ): Result<NisAnnounceResponse> {
+        val activeUrl = prefs.preferences.first().activeNodeUrl
+        val candidates = getBroadcastCandidates(targetNetwork, activeUrl)
+        if (candidates.isEmpty()) {
+            return Result.failure(
+                IllegalStateException("Tidak ada node $targetNetwork yang tersedia. Tambahkan atau pindai node terlebih dahulu.")
+            )
+        }
+        var lastError: Throwable? = null
+        for (node in candidates.take(3)) {
+            val res = nisClient.announceTransaction(node.url, dataHex, signatureHex)
+            if (res.isSuccess) {
+                return res
+            }
+            val err = res.exceptionOrNull()
+            // Never retry deterministic NIS1 validation/4xx rejections on another node
+            if (err is NisRejectionException) {
+                return Result.failure(err)
+            }
+            lastError = err
+        }
+        return Result.failure(lastError ?: IllegalStateException("Gagal menyiarkan transaksi ke node $targetNetwork."))
+    }
+
     suspend fun broadcastSignedTransaction(
         dataHex: String,
         signatureHex: String,
@@ -594,13 +669,95 @@ class XemRepository(
         if (!NemAddressValidator.isValidHexPayload(cleanSig)) {
             return Result.failure(IllegalArgumentException("Signature hex tidak valid."))
         }
-        val activeUrl = prefs.preferences.first().activeNodeUrl
-        return nisClient.announceTransaction(activeUrl, cleanData, cleanSig)
+        val parsed = NemCryptoEngine.verifySignedTransfer(cleanData, cleanSig)
+        if (parsed.isSuccess) {
+            val summary = parsed.getOrThrow()
+            if (!summary.signatureValid) {
+                return Result.failure(
+                    IllegalArgumentException("Verifikasi lokal gagal: signature tidak cocok dengan data transaksi.")
+                )
+            }
+            val res = announceWithFailover(summary.network.name, cleanData, cleanSig)
+            res.onSuccess { announce ->
+                if (announce.code == 1) {
+                    walletDao.getAll().firstOrNull { it.isActive }?.let { wallet ->
+                        runCatching { syncWalletWithFailover(wallet.address) }
+                    }
+                }
+            }
+            return res
+        }
+        // Fallback for non-transfer transaction types (e.g., multisig/importance/mosaic)
+        val activeNetwork = prefs.preferences.first().selectedNetwork
+        return announceWithFailover(activeNetwork, cleanData, cleanSig)
     }
 
     /**
-     * Builds, signs locally with the Keystore-encrypted private key, and sends a
-     * NEM NIS1 transfer transaction to the active node.
+     * Builds and signs a NEM NIS1 transfer transaction locally WITHOUT broadcasting it.
+     * Supports air-gapped / offline signing with optional manual NEM epoch timestamp and deadline.
+     */
+    suspend fun signTransferOffline(
+        recipientAddress: String,
+        amountMicro: Long,
+        plainMessage: String,
+        customNemTimestamp: Long? = null,
+        deadlineSeconds: Long = 3600L,
+    ): Result<SignedNemTransaction> {
+        val wallet = walletDao.getAll().firstOrNull { it.isActive }
+            ?: return Result.failure(IllegalStateException("Belum ada wallet aktif."))
+        val network = NemNetwork.entries.firstOrNull { it.name == wallet.network }
+            ?: NemNetwork.MAINNET
+        val cleanRecipient = NemAddressValidator.normalizeAddress(recipientAddress)
+        if (!NemAddressValidator.isValidAddress(cleanRecipient, network)) {
+            return Result.failure(
+                IllegalArgumentException("Alamat tujuan ${network.label} tidak valid (40 karakter Base32).")
+            )
+        }
+        if (amountMicro <= 0L) {
+            return Result.failure(IllegalArgumentException("Jumlah XEM harus lebih dari 0."))
+        }
+        val encryptedKey = wallet.encryptedPrivateKey
+        if (!wallet.hasEncryptedKey || encryptedKey.isNullOrBlank()) {
+            return Result.failure(
+                IllegalStateException("Wallet ini mode pantau (watch-only). Impor private key atau recovery phrase untuk menandatangani offline.")
+            )
+        }
+        val privateKeyHex = keystoreVault.decrypt(encryptedKey)
+            .getOrElse {
+                return Result.failure(IllegalStateException("Gagal membuka private key dari Android Keystore."))
+            }
+        val derived = NemCryptoEngine.deriveFromPrivateKeyHex(privateKeyHex, network)
+            .getOrElse {
+                return Result.failure(IllegalStateException("Private key wallet tidak valid untuk ${network.label}."))
+            }
+        if (!derived.address.equals(wallet.address, ignoreCase = true)) {
+            return Result.failure(
+                IllegalStateException("Kunci wallet tidak cocok dengan alamat aktif. Impor ulang wallet untuk mencegah penolakan node.")
+            )
+        }
+        val feeMicro = NemAddressValidator.calculateNis1FeeMicro(amountMicro, plainMessage)
+        val nemTimestamp = if (customNemTimestamp != null && customNemTimestamp > 0L) {
+            customNemTimestamp
+        } else {
+            resolveNetworkTimeSeconds(network.name, useFallbackClock = true).getOrElse {
+                ((System.currentTimeMillis() / 1000L) - NemAddressValidator.NEM_EPOCH_UNIX_SECONDS - 30L).coerceAtLeast(1L)
+            }
+        }
+        return NemCryptoEngine.buildAndSignTransfer(
+            privateKeyHex = privateKeyHex,
+            network = network,
+            recipientAddress = cleanRecipient,
+            amountMicro = amountMicro,
+            plainMessage = plainMessage,
+            feeMicro = feeMicro,
+            nemTimestamp = nemTimestamp,
+            deadlineSeconds = deadlineSeconds,
+        )
+    }
+
+    /**
+     * Builds, signs locally with the Keystore-encrypted private key using synchronized
+     * node network time, and sends a NEM NIS1 transfer transaction to same-network nodes.
      */
     suspend fun sendXemTransfer(
         recipientAddress: String,
@@ -639,7 +796,18 @@ class XemRepository(
             .getOrElse {
                 return Result.failure(IllegalStateException("Gagal membuka private key dari Android Keystore."))
             }
-        val nemTimestamp = (System.currentTimeMillis() / 1000L) - NemAddressValidator.NEM_EPOCH_UNIX_SECONDS
+        val derived = NemCryptoEngine.deriveFromPrivateKeyHex(privateKeyHex, network)
+            .getOrElse {
+                return Result.failure(IllegalStateException("Private key wallet tidak valid untuk ${network.label}."))
+            }
+        if (!derived.address.equals(wallet.address, ignoreCase = true)) {
+            return Result.failure(
+                IllegalStateException("Kunci wallet tidak cocok dengan alamat aktif. Impor ulang wallet untuk mencegah penolakan node.")
+            )
+        }
+        val nemTimestamp = resolveNetworkTimeSeconds(network.name, useFallbackClock = true).getOrElse {
+            ((System.currentTimeMillis() / 1000L) - NemAddressValidator.NEM_EPOCH_UNIX_SECONDS - 30L).coerceAtLeast(1L)
+        }
         val signed = NemCryptoEngine.buildAndSignTransfer(
             privateKeyHex = privateKeyHex,
             network = network,
@@ -651,14 +819,15 @@ class XemRepository(
         ).getOrElse { err ->
             return Result.failure(err)
         }
-        val activeUrl = prefs.preferences.first().activeNodeUrl
-        val announceRes = nisClient.announceTransaction(activeUrl, signed.dataHex, signed.signatureHex)
-        announceRes.onSuccess { res ->
+        val announceRes = announceWithFailover(network.name, signed.dataHex, signed.signatureHex)
+        return announceRes.map { res ->
             if (res.code == 1) {
                 runCatching { syncWalletWithFailover(wallet.address) }
+                res
+            } else {
+                res.copy(message = NisErrorMapper.formatRejection(res.message, res.code))
             }
         }
-        return announceRes
     }
 
     suspend fun addPayoutRule(

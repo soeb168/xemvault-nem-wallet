@@ -66,11 +66,13 @@ import androidx.compose.ui.unit.dp
 import com.example.core.security.NemAddressValidator
 import com.example.core.security.NemNetwork
 import com.example.core.security.QrCodeGenerator
+import com.example.core.security.SignedNemTransaction
 import com.example.ui.XemUiState
 import com.example.ui.components.CoffeeSupportBannerCard
 import com.example.ui.components.CoffeeSupportSheetContent
 import com.example.ui.components.ContactsSheetContent
 import com.example.ui.components.LatencyPill
+import com.example.ui.components.OfflineSigningCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SecurityBadge
 import com.example.ui.components.VaultCard
@@ -88,6 +90,16 @@ fun TransferScreen(
     uiState: XemUiState,
     initialTab: Int,
     onSendXem: (recipient: String, amountMicro: Long, message: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onSignOffline: (
+        recipient: String,
+        amountMicro: Long,
+        message: String,
+        customNemTimestamp: Long?,
+        deadlineSeconds: Long,
+        onDone: (Result<SignedNemTransaction>) -> Unit,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onBroadcastSignedTx: (dataHex: String, signatureHex: String, onDone: (Boolean, String) -> Unit) -> Unit = { _, _, _ -> },
+    onFetchNetworkTime: (onDone: (Long?) -> Unit) -> Unit = { it(null) },
     onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onNavigateToNodes: () -> Unit,
@@ -168,6 +180,9 @@ fun TransferScreen(
                         onSaveContact = onSaveContact,
                         onDeleteContact = onDeleteContact,
                         onSendXem = onSendXem,
+                        onSignOffline = onSignOffline,
+                        onBroadcastSignedTx = onBroadcastSignedTx,
+                        onFetchNetworkTime = onFetchNetworkTime,
                         onNotify = onNotify,
                     )
                 }
@@ -229,9 +244,18 @@ private fun SendAndAnnounceSection(
     onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onSendXem: (recipient: String, amountMicro: Long, message: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onSignOffline: (
+        recipient: String,
+        amountMicro: Long,
+        message: String,
+        customNemTimestamp: Long?,
+        deadlineSeconds: Long,
+        onDone: (Result<SignedNemTransaction>) -> Unit,
+    ) -> Unit,
+    onBroadcastSignedTx: (dataHex: String, signatureHex: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onFetchNetworkTime: (onDone: (Long?) -> Unit) -> Unit,
     onNotify: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     val prefs = uiState.preferences
     val activeWallet = uiState.activeWallet
     var recipient by remember { mutableStateOf("") }
@@ -455,31 +479,24 @@ private fun SendAndAnnounceSection(
                         Text("Kirim XEM")
                     }
                 }
-
-                if (recipient.isNotBlank() && addrValid && amountMicro > 0L) {
-                    OutlinedButton(
-                        onClick = {
-                            val summary = """
-                                NEM Transfer Draft (${expectedNet.label})
-                                To: $normalizedRecipient
-                                Amount: ${NemAddressValidator.formatMicroXem(amountMicro, 6, true)}
-                                Network Fee: ${NemAddressValidator.formatMicroXem(nisFeeMicro, 6, true)}
-                                Message: $message
-                                Total Debet: ${NemAddressValidator.formatMicroXem(totalMicro, 6, true)}
-                            """.trimIndent()
-                            copyToClipboard(context, "Draft Transaksi NEM", summary)
-                            onNotify("Draft transaksi tervalidasi disalin untuk penandatanganan offline")
-                        },
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("copy_draft_tx_btn"),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)),
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Salin Draft untuk Signing Offline")
-                    }
-                }
             }
         }
+
+        OfflineSigningCard(
+            expectedNet = expectedNet,
+            recipientNormalized = normalizedRecipient,
+            recipientValid = addrValid,
+            amountMicro = amountMicro,
+            feeMicro = nisFeeMicro,
+            plainMessage = message,
+            walletHasKey = walletHasKey,
+            hasActiveWallet = activeWallet != null,
+            isBroadcasting = uiState.isBroadcasting,
+            onSignOffline = onSignOffline,
+            onBroadcastSignedTx = onBroadcastSignedTx,
+            onFetchNetworkTime = onFetchNetworkTime,
+            onNotify = onNotify,
+        )
 
         // Voluntary Traktir Kopi banner placed at the bottom of the Send menu
         CoffeeSupportBannerCard(onClick = { showCoffeeSheet = true })

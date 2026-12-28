@@ -479,6 +479,47 @@ class XemViewModel(
         }
     }
 
+    fun signTransferOffline(
+        recipientAddress: String,
+        amountMicro: Long,
+        plainMessage: String,
+        customNemTimestamp: Long?,
+        deadlineSeconds: Long,
+        onResult: (Result<com.example.core.security.SignedNemTransaction>) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val res = repository.signTransferOffline(
+                recipientAddress = recipientAddress,
+                amountMicro = amountMicro,
+                plainMessage = plainMessage,
+                customNemTimestamp = customNemTimestamp,
+                deadlineSeconds = deadlineSeconds,
+            )
+            res.fold(
+                onSuccess = { _messages.emit("Transaksi berhasil ditandatangani offline (belum disiarkan)") },
+                onFailure = { err -> _messages.emit(err.message ?: "Gagal menandatangani transaksi offline") },
+            )
+            onResult(res)
+        }
+    }
+
+    fun fetchNetworkTimeSeconds(onDone: (Long?) -> Unit) {
+        viewModelScope.launch {
+            val network = uiState.value.activeWallet?.network ?: uiState.value.preferences.selectedNetwork
+            val res = repository.resolveNetworkTimeSeconds(networkName = network, useFallbackClock = false)
+            res.fold(
+                onSuccess = { ts ->
+                    _messages.emit("Waktu node disinkronkan: $ts (NEM epoch)")
+                    onDone(ts)
+                },
+                onFailure = { err ->
+                    _messages.emit(err.message ?: "Gagal mengambil waktu node")
+                    onDone(null)
+                },
+            )
+        }
+    }
+
     fun sendXemTransfer(
         recipientAddress: String,
         amountMicro: Long,
