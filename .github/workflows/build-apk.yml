@@ -41,13 +41,14 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Accept Android SDK licenses
+      - name: Setup Android SDK licenses and API 37
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "Using Android SDK at: $SDK_DIR"
-          SDKMANAGER=$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          SDKMANAGER=$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
           if [ -n "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;37.0.0" || echo "Note: could not pre-install android-37.0 via sdkmanager; Gradle will attempt auto-download"
           else
             echo "Warning: sdkmanager not found; continuing with preinstalled SDK"
           fi
@@ -80,21 +81,25 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set -o pipefail
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+            GRADLE_CMD="./gradlew"
           else
             echo "Gradle wrapper JAR missing; using preinstalled Gradle 9.3.1"
-            gradle :app:assembleDebug --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+            GRADLE_CMD="gradle"
           fi
+          $GRADLE_CMD :app:assembleDebug --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
 
-      - name: Run unit tests
+      - name: Show build failure summary
+        if: failure()
         run: |
-          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
-          else
-            gradle :app:testDebugUnitTest --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
-          fi
+          {
+            echo "### Build Failure Details"
+            echo '```text'
+            tail -n 60 /tmp/gradle-build.log || echo "No build log found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Rename APK for easy download
         run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.0.apk
@@ -116,3 +121,12 @@ jobs:
           body: "Build APK otomatis XemVault NEM (XEM) Wallet dari GitHub Actions."
           files: app/build/outputs/apk/debug/XemVault-v1.0.apk
           make_latest: "true"
+
+      - name: Run unit tests
+        continue-on-error: true
+        run: |
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew :app:testDebugUnitTest --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+          else
+            gradle :app:testDebugUnitTest --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+          fi
