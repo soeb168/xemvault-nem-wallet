@@ -2,21 +2,21 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,13 +42,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.security.QrCodeGenerator
 import com.example.core.security.SupportDonationConfig
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -73,19 +79,21 @@ fun CoffeeSupportBannerCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val isPreview = LocalInspectionMode.current
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.size(44.dp),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+                modifier = Modifier.size(56.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Coffee,
-                        contentDescription = "Traktir Kopi",
-                        tint = accent,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+                AsyncImage(
+                    model = R.drawable.img_warm_coffee_1798458383082,
+                    contentDescription = "Secangkir kopi hangat",
+                    contentScale = ContentScale.Crop,
+                    placeholder = if (isPreview) painterResource(R.drawable.img_warm_coffee_1798458383082) else null,
+                    error = painterResource(R.drawable.img_warm_coffee_1798458383082),
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -116,7 +124,9 @@ fun CoffeeSupportSheetContent(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
-    var showQrFor by remember { mutableStateOf<String?>(null) }
+    val isPreview = LocalInspectionMode.current
+    var showUsdtQr by remember { mutableStateOf(true) }
+    var showXemQr by remember { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -126,30 +136,70 @@ fun CoffeeSupportSheetContent(
             .padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.size(42.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Coffee, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+            Box(modifier = Modifier.fillMaxSize()) {
+                AsyncImage(
+                    model = R.drawable.img_warm_coffee_1798458383082,
+                    contentDescription = "Ilustrasi secangkir kopi hangat",
+                    contentScale = ContentScale.Crop,
+                    placeholder = if (isPreview) painterResource(R.drawable.img_warm_coffee_1798458383082) else null,
+                    error = painterResource(R.drawable.img_warm_coffee_1798458383082),
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.82f),
+                                ),
+                            ),
+                        ),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(16.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Coffee,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Traktir Kopi Hangat",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "Dukungan sukarela • tanpa potongan fee transaksi",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.88f),
+                        )
+                    }
                 }
-            }
-            Column {
-                Text(
-                    text = "Traktir Kopi",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = "Dukungan sukarela • tanpa potongan fee transaksi",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
 
@@ -159,10 +209,10 @@ fun CoffeeSupportSheetContent(
             address = SupportDonationConfig.USDT_BEP20_ADDRESS,
             accentColor = MaterialTheme.colorScheme.secondary,
             warningText = "Pastikan hanya mengirim USDT melalui jaringan BEP-20 (BNB Smart Chain).",
-            qrExpanded = showQrFor == "USDT",
+            qrExpanded = showUsdtQr,
             qrPayload = SupportDonationConfig.USDT_BEP20_ADDRESS,
             copyTag = "copy_coffee_usdt_btn",
-            onToggleQr = { showQrFor = if (showQrFor == "USDT") null else "USDT" },
+            onToggleQr = { showUsdtQr = !showUsdtQr },
             onCopy = {
                 copyToClipboard(context, "USDT BEP-20", SupportDonationConfig.USDT_BEP20_ADDRESS)
                 onNotify("Alamat USDT (BEP-20) disalin")
@@ -176,14 +226,14 @@ fun CoffeeSupportSheetContent(
             address = SupportDonationConfig.XEM_MAINNET_ADDRESS,
             accentColor = MaterialTheme.colorScheme.primary,
             warningText = "Hanya untuk koin XEM di jaringan NEM Mainnet (NIS1).",
-            qrExpanded = showQrFor == "XEM",
+            qrExpanded = showXemQr,
             qrPayload = QrCodeGenerator.buildNemInvoicePayload(
                 address = SupportDonationConfig.XEM_MAINNET_ADDRESS,
                 amountMicro = 0L,
                 message = "Traktir Kopi XemVault",
             ),
             copyTag = "copy_coffee_xem_btn",
-            onToggleQr = { showQrFor = if (showQrFor == "XEM") null else "XEM" },
+            onToggleQr = { showXemQr = !showXemQr },
             onCopy = {
                 copyToClipboard(context, "Alamat XEM Traktir Kopi", SupportDonationConfig.XEM_MAINNET_ADDRESS)
                 onNotify("Alamat XEM disalin")

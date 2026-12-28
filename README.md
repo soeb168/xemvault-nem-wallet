@@ -79,12 +79,18 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ## Support Development (Optional — Buy Me a Coffee)
 
-XemVault charges **0% mandatory service fee**. If you find this wallet helpful, voluntary support is appreciated:
+<p align="center">
+  <img src="assets/warm_coffee.jpg" alt="Warm Steaming Coffee" width="560" />
+</p>
 
-- **USDT (BEP-20 / BSC):** `0x8510d3bec1323fa223c3b5274cafde148b0ac166`
-- **XEM (NEM Mainnet):** `NB3HYYXEBPMK3UI76BKQ7MCXK7B6YPGC3OZ3LZMD`
+XemVault charges **0% mandatory service fee**. If you find this wallet helpful, voluntary support for a warm cup of coffee is appreciated! Scan the QR code or copy either address below:
 
-*(Always double-check the network before sending USDT to avoid loss of funds.)*
+| USDT (BEP-20 / BSC) | XEM (NEM Mainnet) |
+| :---: | :---: |
+| <img src="assets/qr_usdt_bep20.png" alt="USDT BEP-20 QR Code" width="210" /> | <img src="assets/qr_xem_mainnet.png" alt="XEM NEM Mainnet QR Code" width="210" /> |
+| `0x8510d3bec1323fa223c3b5274cafde148b0ac166` | `NB3HYYXEBPMK3UI76BKQ7MCXK7B6YPGC3OZ3LZMD` |
+
+*(Always double-check the network before sending USDT — **BEP-20 / BNB Smart Chain** only — to avoid loss of funds. Send **XEM** only on **NEM Mainnet / NIS1**.)*
 
 ---
 
