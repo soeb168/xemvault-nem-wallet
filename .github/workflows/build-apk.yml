@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag versi untuk GitHub Release (contoh: v1.2.0)"
+        description: "Tag versi untuk GitHub Release (contoh: v1.3.0)"
         required: false
-        default: "v1.2.0"
+        default: "v1.3.0"
       publish_release:
         description: "Terbitkan APK ke halaman GitHub Releases"
         required: false
@@ -143,13 +143,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Rename APK for easy download
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.2.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.3.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: XemVault-debug-apk
-          path: app/build/outputs/apk/debug/XemVault-v1.2.0.apk
+          path: app/build/outputs/apk/debug/XemVault-v1.3.0.apk
           retention-days: 30
           if-no-files-found: error
 
@@ -157,14 +157,13 @@ jobs:
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.2.0' }}
-          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.2.0' }}
+          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.3.0' }}
+          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.3.0' }}
           body: |
-            Rilis baru **XemVault v1.2.0** (di atas rilis `v1.1.0` dan `v1.0.0`) yang telah diaudit dan lolos seluruh unit test otomatis:
-            - Fitur **Cek Update Otomatis** di Pengaturan (memeriksa GitHub Releases via HTTPS dengan allowlist domain resmi & panduan update di HP).
-            - Kotak **IP API** di menu Trading dibuat ringkas dan hemat ruang dengan tombol salin & refresh.
-            - Formulir **Hubungi Kami** kini bersih tanpa menampilkan URL/konfigurasi Google Sheet.
-            - Logo shortcut HP baru: logo NEM kecil di dalam kotak putih berbingkai warna biru-sian terang.
-            - Audit keamanan penuh aplikasi & unit test tambahan untuk pemeriksa pembaruan.
-          files: app/build/outputs/apk/debug/XemVault-v1.2.0.apk
+            Rilis baru **XemVault v1.3.0** (di atas rilis `v1.2.0`) dengan pemantauan jaringan real & penjelajah blok lengkap:
+            - **Pantau Kegiatan Real Jaringan NEM** langsung di menu Explorer: tinggi blok live, rata-rata waktu blok, jumlah transaksi, volume XEM, total fee jaringan, harvester aktif, skor rantai, dan auto-refresh LIVE setiap 20 detik.
+            - **Explorer Blok & Transaksi Lengkap Real On-Chain**: menampilkan daftar 8 blok terbaru beserta **seluruh transaksi lengkap di dalam setiap blok** (tipe transaksi, pengirim, penerima, jumlah XEM, lampiran Mosaic, fee, pesan teks/terenkripsi, waktu, dan salin hash/signature).
+            - Pencarian **Blok** & **TX Hash** kini juga menampilkan detail transaksi lengkap langsung dari node NIS1 aktif.
+            - Menghapus peringatan kuning *Higiene Alamat Kuantum* dari Audit Keamanan dan mempertahankan pilihan frasa BIP-39 **12 / 24 kata**.
+          files: app/build/outputs/apk/debug/XemVault-v1.3.0.apk
           make_latest: "true"

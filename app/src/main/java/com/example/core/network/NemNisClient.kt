@@ -3,6 +3,9 @@ package com.example.core.network
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -120,6 +123,7 @@ class NemNisClient {
     private val accountFullAdapter = moshi.adapter(NisAccountFullResponse::class.java)
     private val blockReqAdapter = moshi.adapter(NisBlockHeightRequest::class.java)
     private val blockResAdapter = moshi.adapter(NisBlockResponse::class.java)
+    private val chainScoreAdapter = moshi.adapter(NisChainScoreResponse::class.java)
     private val txMetaPairAdapter = moshi.adapter(NisTransactionMetaPair::class.java)
     private val unconfirmedAdapter = moshi.adapter(NisUnconfirmedTxResponse::class.java)
 
@@ -442,6 +446,69 @@ class NemNisClient {
                 }
             }
         }
+
+    suspend fun getChainHeight(baseUrl: String): Result<Long> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/chain/height")
+                    .get().build()
+                probeClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    heightAdapter.fromJson(resp.body?.string().orEmpty())?.height
+                        ?: throw IOException("Tinggi blok tidak tersedia")
+                }
+            }
+        }
+
+    suspend fun getChainScore(baseUrl: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/chain/score")
+                    .get().build()
+                probeClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    chainScoreAdapter.fromJson(resp.body?.string().orEmpty())?.score.orEmpty()
+                }
+            }
+        }
+
+    suspend fun getLastBlock(baseUrl: String): Result<NisBlockResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/chain/last-block")
+                    .get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    blockResAdapter.fromJson(resp.body?.string().orEmpty())
+                        ?: throw IOException("Blok terakhir kosong")
+                }
+            }
+        }
+
+    suspend fun getRecentBlocks(
+        baseUrl: String,
+        count: Int = 8,
+    ): Result<Pair<Long, List<NisBlockResponse>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val tipHeight = getChainHeight(baseUrl).getOrElse {
+                getLastBlock(baseUrl).getOrThrow().height
+            }
+            require(tipHeight > 0L) { "Tinggi blok node tidak valid" }
+            val safeCount = count.coerceIn(1, 15)
+            val startHeight = (tipHeight - safeCount + 1).coerceAtLeast(1L)
+            val heights = (tipHeight downTo startHeight).toList()
+            val blocks = coroutineScope {
+                heights.map { h ->
+                    async { getBlockAtHeight(baseUrl, h).getOrNull() }
+                }.awaitAll().filterNotNull().sortedByDescending { it.height }
+            }
+            require(blocks.isNotEmpty()) { "Gagal memuat blok terbaru dari node aktif" }
+            Pair(tipHeight, blocks)
+        }
+    }
 
     suspend fun getTransactionByHash(baseUrl: String, hash: String): Result<NisTransactionMetaPair> =
         withContext(Dispatchers.IO) {

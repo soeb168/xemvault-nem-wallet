@@ -114,32 +114,7 @@ object WalletSecurityAuditor {
             },
         )
 
-        // 9. Quantum address public-key exposure check (on-chain Shor attack surface)
-        val exposedWallets = wallets.filter { !it.publicKey.isNullOrBlank() && it.hasEncryptedKey }
-        checks += SecurityCheckItem(
-            id = "quantum_address_exposure",
-            title = "Higiene Alamat Kuantum (Kunci Publik)",
-            category = "Pasca-Kuantum",
-            severity = when {
-                wallets.isEmpty() -> AuditSeverity.PASS
-                exposedWallets.isEmpty() -> AuditSeverity.PASS
-                else -> AuditSeverity.WARN
-            },
-            summary = when {
-                wallets.isEmpty() -> "Siap membuat alamat baru 24-kata pasca-kuantum"
-                exposedWallets.isEmpty() -> "Semua kunci publik tersembunyi di balik hash RIPEMD160(Keccak256)"
-                else -> "${exposedWallets.size} wallet aktif pernah mengirim transaksi keluar (kunci publik terbuka)"
-            },
-            detail = if (exposedWallets.isEmpty()) {
-                "Tidak ada wallet bertanda tangan dengan kunci publik terbuka di blockchain NIS1. Simpan saldo jangka panjang di alamat baru yang belum pernah mengirim keluar."
-            } else {
-                val names = exposedWallets.joinToString(", ") { "${it.label} (${NemAddressValidator.shortenAddress(it.address)})" }
-                "Kunci publik permanen tercatat di NIS1 setelah transaksi keluar pertama: $names. " +
-                    "Solusi nyata: buat Alamat Baru Pasca-Kuantum 24-kata, pindahkan saldo, lalu ubah wallet lama menjadi Pantau Saja (Watch-Only)."
-            },
-        )
-
-        // 10. Post-quantum shield & verified offline backup check
+        // 9. Post-quantum shield & verified offline backup check
         val unbackedWallets = wallets.filter { it.hasEncryptedKey && (!it.hasMnemonicBackup || !it.pqProtected) }
         checks += SecurityCheckItem(
             id = "pq_wallet_backup",

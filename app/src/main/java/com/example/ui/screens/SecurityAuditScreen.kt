@@ -57,7 +57,6 @@ import com.example.core.security.AuditSeverity
 import com.example.core.security.NemAddressValidator
 import com.example.core.security.SecurityCheckItem
 import com.example.ui.XemUiState
-import com.example.ui.components.ExposedKeyHygieneSheetContent
 import com.example.ui.components.InfoTag
 import com.example.ui.components.PostQuantumBackupSheetContent
 import com.example.ui.theme.NemCyan
@@ -98,12 +97,7 @@ fun SecurityAuditScreen(
     val strings = LocalAppStrings.current
     val report = uiState.auditReport
     var showBackupSheet by remember { mutableStateOf(false) }
-    var showHygieneSheet by remember { mutableStateOf(false) }
-    var showAddPqWalletSheet by remember { mutableStateOf(false) }
 
-    val exposedWallets = remember(uiState.wallets) {
-        uiState.wallets.filter { !it.publicKey.isNullOrBlank() && it.hasEncryptedKey }
-    }
     val unbackedWallets = remember(uiState.wallets) {
         uiState.wallets.filter { it.hasEncryptedKey && (!it.hasMnemonicBackup || !it.pqProtected) }
     }
@@ -263,10 +257,6 @@ fun SecurityAuditScreen(
                 val actionLabel: String?
                 val onAction: (() -> Unit)?
                 when {
-                    check.id == "quantum_address_exposure" && check.severity == AuditSeverity.WARN -> {
-                        actionLabel = "Perbaiki Higiene Alamat"
-                        onAction = { showHygieneSheet = true }
-                    }
                     check.id == "pq_wallet_backup" && check.severity == AuditSeverity.WARN -> {
                         actionLabel = "Cadangkan & Segel PQ"
                         onAction = { showBackupSheet = true }
@@ -300,44 +290,6 @@ fun SecurityAuditScreen(
                 onConfirmBackup = onConfirmPqBackup,
                 onNotify = onNotify,
                 onClose = { showBackupSheet = false },
-            )
-        }
-    }
-
-    if (showHygieneSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showHygieneSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            ExposedKeyHygieneSheetContent(
-                exposedWallets = exposedWallets,
-                onCreateFreshPqWallet = {
-                    showHygieneSheet = false
-                    showAddPqWalletSheet = true
-                },
-                onConvertToWatchOnly = onConvertToWatchOnly,
-                onClose = { showHygieneSheet = false },
-            )
-        }
-    }
-
-    if (showAddPqWalletSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showAddPqWalletSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            AddWalletSheetContent(
-                onCancel = { showAddPqWalletSheet = false },
-                onSubmit = { label, addr, privHex, pqProtected, hasMnemonic, pqFp, idx, setError ->
-                    onAddWalletWithSecurity(label, addr, privHex, pqProtected, hasMnemonic, pqFp, idx) { ok, msg ->
-                        if (ok) showAddPqWalletSheet = false else setError(msg)
-                    }
-                },
-                onNotify = onNotify,
             )
         }
     }

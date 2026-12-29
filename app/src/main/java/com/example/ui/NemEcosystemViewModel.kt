@@ -37,6 +37,15 @@ data class EcosystemUiState(
     val explorerAccount: NisAccountFullResponse? = null,
     val explorerBlock: NisBlockResponse? = null,
     val explorerTx: NisTransactionMetaPair? = null,
+    // Live Network Activity Feed
+    val isLoadingLiveFeed: Boolean = false,
+    val liveBlockHeight: Long = 0L,
+    val liveChainScore: String = "",
+    val recentBlocks: List<NisBlockResponse> = emptyList(),
+    val liveFeedUpdatedAtMs: Long = 0L,
+    val liveFeedError: String? = null,
+    val autoRefreshEnabled: Boolean = true,
+    val expandedBlockHeight: Long? = null,
 )
 
 class NemEcosystemViewModel(private val repository: XemRepository) : ViewModel() {
@@ -206,6 +215,65 @@ class NemEcosystemViewModel(private val repository: XemRepository) : ViewModel()
                 onFailure = { err ->
                     _state.update { it.copy(isBusy = false, explorerTx = null, statusMessage = "Transaksi tidak ditemukan: ${err.message}") }
                 },
+            )
+        }
+    }
+
+    fun refreshLiveNetworkFeed(silent: Boolean = false, blockCount: Int = 8) {
+        viewModelScope.launch {
+            if (!silent) {
+                _state.update { it.copy(isLoadingLiveFeed = true, liveFeedError = null) }
+            }
+            val blocksRes = repository.getRecentBlocks(count = blockCount)
+            val score = repository.getChainScore().getOrDefault("")
+            blocksRes.fold(
+                onSuccess = { (tipHeight, blocks) ->
+                    _state.update { current ->
+                        val keepExpanded = current.expandedBlockHeight?.takeIf { h ->
+                            blocks.any { it.height == h }
+                        } ?: blocks.firstOrNull { it.transactions.isNotEmpty() }?.height
+                            ?: blocks.firstOrNull()?.height
+                        current.copy(
+                            isLoadingLiveFeed = false,
+                            liveBlockHeight = tipHeight,
+                            liveChainScore = score.ifBlank { current.liveChainScore },
+                            recentBlocks = blocks,
+                            liveFeedUpdatedAtMs = System.currentTimeMillis(),
+                            liveFeedError = null,
+                            expandedBlockHeight = keepExpanded,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _state.update {
+                        it.copy(
+                            isLoadingLiveFeed = false,
+                            liveFeedError = err.message ?: "Gagal memuat aktivitas jaringan NEM",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun toggleAutoRefresh(enabled: Boolean) {
+        _state.update { it.copy(autoRefreshEnabled = enabled) }
+    }
+
+    fun toggleExpandedBlock(height: Long) {
+        _state.update { current ->
+            current.copy(
+                expandedBlockHeight = if (current.expandedBlockHeight == height) null else height,
+            )
+        }
+    }
+
+    fun inspectBlockFromFeed(block: NisBlockResponse) {
+        _state.update {
+            it.copy(
+                explorerBlock = block,
+                expandedBlockHeight = block.height,
+                statusMessage = "Menampilkan ${block.transactions.size} transaksi di Blok #${block.height}",
             )
         }
     }

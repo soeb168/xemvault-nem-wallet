@@ -222,9 +222,15 @@ fun NemHubScreen(
                 NemModule.EXPLORER -> item {
                     ExplorerModulePanel(
                         ecoState = ecoState,
+                        activeNodeLabel = uiState.activeNode?.name ?: uiState.preferences.activeNodeUrl,
+                        networkCode = uiState.preferences.selectedNetwork,
+                        onRefreshLiveFeed = { silent -> ecoViewModel.refreshLiveNetworkFeed(silent = silent) },
+                        onToggleAutoRefresh = ecoViewModel::toggleAutoRefresh,
+                        onToggleBlock = ecoViewModel::toggleExpandedBlock,
                         onLookupAddress = ecoViewModel::exploreAddress,
                         onLookupBlock = ecoViewModel::exploreBlock,
                         onLookupTx = ecoViewModel::exploreTransaction,
+                        onNotify = onNotify,
                     )
                 }
 
@@ -687,105 +693,6 @@ private fun ApostilleModulePanel(onNotify: (String) -> Unit) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Salin Payload Notarisasi")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExplorerModulePanel(
-    ecoState: EcosystemUiState,
-    onLookupAddress: (String) -> Unit,
-    onLookupBlock: (String) -> Unit,
-    onLookupTx: (String) -> Unit,
-) {
-    var mode by remember { mutableStateOf("AKUN") }
-    var input by remember { mutableStateOf("") }
-
-    VaultCard {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("NEM Block & Account Explorer", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("AKUN", "BLOK", "TX HASH").forEach { m ->
-                    FilterChip(
-                        selected = mode == m,
-                        onClick = {
-                            mode = m
-                            input = ""
-                        },
-                        label = { Text(m) },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                label = {
-                    Text(
-                        when (mode) {
-                            "AKUN" -> "Alamat NEM (N… / T…)"
-                            "BLOK" -> "Tinggi Blok (angka)"
-                            else -> "Hash Transaksi (hex)"
-                        }
-                    )
-                },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = if (mode == "BLOK") KeyboardType.Number else KeyboardType.Text
-                ),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("explorer_input"),
-            )
-            Button(
-                onClick = {
-                    when (mode) {
-                        "AKUN" -> onLookupAddress(input)
-                        "BLOK" -> onLookupBlock(input)
-                        else -> onLookupTx(input)
-                    }
-                },
-                enabled = input.isNotBlank() && !ecoState.isBusy,
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("explorer_search_btn"),
-                colors = ButtonDefaults.buttonColors(containerColor = NemTeal, contentColor = ObsidianBackground),
-            ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Cari di Node NIS1 Aktif")
-            }
-
-            if (mode == "AKUN") {
-                ecoState.explorerAccount?.account?.let { a ->
-                    Surface(shape = RoundedCornerShape(12.dp), color = SlateElevated, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Saldo: ${NemAddressValidator.formatMicroXem(a.balance, 4, true)}", style = MonoDataText.copy(fontWeight = FontWeight.Bold), color = NemTeal)
-                            Text("Vested: ${NemAddressValidator.formatMicroXem(a.vestedBalance, 4, true)}", style = MonoDataText, color = NemGold)
-                            Text("Importance: ${NemAddressValidator.formatImportance(a.importance)}", style = MonoDataText, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Blok Dipanen: ${a.harvestedBlocks}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            } else if (mode == "BLOK") {
-                ecoState.explorerBlock?.let { b ->
-                    Surface(shape = RoundedCornerShape(12.dp), color = SlateElevated, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Blok #${b.height}", style = MonoDataText.copy(fontWeight = FontWeight.Bold), color = NemTeal)
-                            Text("Waktu: ${NemAddressValidator.formatNemTimestamp(b.timeStamp)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Jumlah Transaksi: ${b.transactions.size}", style = MaterialTheme.typography.labelSmall, color = NemGold)
-                        }
-                    }
-                }
-            } else {
-                ecoState.explorerTx?.let { pair ->
-                    val tx = pair.transaction
-                    Surface(shape = RoundedCornerShape(12.dp), color = SlateElevated, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Blok #${pair.meta?.height ?: 0L}", style = MonoDataText.copy(fontWeight = FontWeight.Bold), color = NemTeal)
-                            Text("Jumlah: ${NemAddressValidator.formatMicroXem(tx?.amount ?: 0L, 4, true)}", style = MonoDataText, color = NemGold)
-                            Text("Biaya: ${NemAddressValidator.formatMicroXem(tx?.fee ?: 0L, 4, true)}", style = MonoDataText, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Penerima: ${NemAddressValidator.shortenAddress(tx?.recipient.orEmpty())}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

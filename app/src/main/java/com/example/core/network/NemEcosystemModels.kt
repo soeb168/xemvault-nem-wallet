@@ -121,8 +121,15 @@ data class NisBlockResponse(
     val height: Long = 0L,
     val timeStamp: Long = 0L,
     val type: Int = 0,
+    val version: Int = 0,
     val signer: String? = null,
+    val prevBlockHash: NisHash? = null,
     val transactions: List<NisTransaction> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class NisChainScoreResponse(
+    val score: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

@@ -98,15 +98,21 @@ data class NisTransaction(
     val type: Int = 0,
     val deadline: Long = 0L,
     val signer: String? = null,
+    val signature: String? = null,
     val message: NisMessage? = null,
+    val mosaics: List<NisMosaicAttachment> = emptyList(),
     val otherTrans: NisOtherTransaction? = null,
 )
 
 @JsonClass(generateAdapter = true)
 data class NisOtherTransaction(
+    val type: Int = 0,
     val amount: Long? = null,
+    val fee: Long? = null,
     val recipient: String? = null,
+    val signer: String? = null,
     val message: NisMessage? = null,
+    val mosaics: List<NisMosaicAttachment> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)

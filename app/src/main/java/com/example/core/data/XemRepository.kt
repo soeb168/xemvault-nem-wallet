@@ -1157,6 +1157,12 @@ class XemRepository(
 
     suspend fun getBlockAtHeight(height: Long) = nisClient.getBlockAtHeight(activeNodeUrl(), height)
 
+    suspend fun getChainHeight() = nisClient.getChainHeight(activeNodeUrl())
+
+    suspend fun getChainScore() = nisClient.getChainScore(activeNodeUrl())
+
+    suspend fun getRecentBlocks(count: Int = 8) = nisClient.getRecentBlocks(activeNodeUrl(), count)
+
     suspend fun getTransactionByHash(hash: String) = nisClient.getTransactionByHash(activeNodeUrl(), hash)
 
     suspend fun setLanguageCode(code: String) = prefs.setLanguageCode(code)
