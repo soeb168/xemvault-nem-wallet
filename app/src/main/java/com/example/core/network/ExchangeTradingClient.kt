@@ -5,10 +5,15 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.Locale
@@ -72,12 +77,38 @@ data class ExchangeOrder(
  */
 class ExchangeTradingClient {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    // Prefer IPv4 so outbound connections to Poloniex/Gate.io match the IPv4 shown by ipify
+    // on dual-stack mobile/Wi-Fi networks (falls back to IPv6 on IPv6-only networks).
+    private val ipv4PreferredDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val all = Dns.SYSTEM.lookup(hostname)
+            val v4 = all.filterIsInstance<Inet4Address>()
+            return v4.ifEmpty { all }
+        }
+    }
+
+    private val ipv6OnlyDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val all = Dns.SYSTEM.lookup(hostname)
+            val v6 = all.filterIsInstance<Inet6Address>()
+            if (v6.isEmpty()) throw UnknownHostException("Tidak ada alamat IPv6 untuk $hostname")
+            return v6
+        }
+    }
+
     private val httpClient = OkHttpClient.Builder()
+        .dns(ipv4PreferredDns)
         .connectTimeout(6_000, TimeUnit.MILLISECONDS)
         .readTimeout(9_000, TimeUnit.MILLISECONDS)
         .writeTimeout(9_000, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
+        .build()
+
+    private val ipv6ProbeClient = httpClient.newBuilder()
+        .dns(ipv6OnlyDns)
+        .connectTimeout(3_000, TimeUnit.MILLISECONDS)
+        .readTimeout(4_000, TimeUnit.MILLISECONDS)
         .build()
 
     private val moshi = Moshi.Builder().build()
@@ -94,11 +125,24 @@ class ExchangeTradingClient {
     companion object {
         private val PUBLIC_IP_ENDPOINTS = listOf(
             "https://api.ipify.org?format=json",
-            "https://api64.ipify.org?format=json",
             "https://checkip.amazonaws.com",
+            "https://api64.ipify.org?format=json",
         )
+        private const val PUBLIC_IPV6_ENDPOINT = "https://api6.ipify.org?format=json"
         private val IPV4_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
         private val IPV6_CHAR_REGEX = Regex("^[0-9a-fA-F:]{2,45}$")
+
+        fun isIpWhitelistError(rawMessage: String?): Boolean {
+            if (rawMessage.isNullOrBlank()) return false
+            val lower = rawMessage.lowercase(Locale.US)
+            return lower.contains("illegal") ||
+                lower.contains("whitelist") ||
+                lower.contains("400006") ||
+                lower.contains("ip not") ||
+                lower.contains("invalid ip") ||
+                lower.contains("ip address") ||
+                (lower.contains("401") && Regex("\\bip\\b").containsMatchIn(lower))
+        }
 
         fun parseAndValidatePublicIp(rawBody: String): String? {
             val trimmed = rawBody.trim()
@@ -525,6 +569,21 @@ class ExchangeTradingClient {
         Result.failure(lastError ?: IllegalStateException("Gagal memuat alamat IP publik"))
     }
 
+    /**
+     * Best-effort lookup of the device's public IPv6 address (returns null on IPv4-only networks).
+     */
+    suspend fun fetchPublicIpv6(): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(PUBLIC_IPV6_ENDPOINT)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            val body = executeRequest(req, ipv6ProbeClient)
+            parseAndValidatePublicIp(body)?.takeIf { it.contains(':') }
+        }.getOrNull()
+    }
+
     private fun normalizePair(raw: String): String {
         val clean = raw.trim().uppercase(Locale.US).replace("/", "_").replace("-", "_")
         require(Regex("^[A-Z0-9]{2,10}_[A-Z0-9]{2,10}$").matches(clean)) {
@@ -539,8 +598,8 @@ class ExchangeTradingClient {
     private fun executeGet(url: String): String =
         executeRequest(Request.Builder().url(url).header("Accept", "application/json").get().build())
 
-    private fun executeRequest(request: Request): String {
-        httpClient.newCall(request).execute().use { resp ->
+    private fun executeRequest(request: Request, client: OkHttpClient = httpClient): String {
+        client.newCall(request).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val safeMsg = body.take(180).ifBlank { "HTTP ${resp.code}" }

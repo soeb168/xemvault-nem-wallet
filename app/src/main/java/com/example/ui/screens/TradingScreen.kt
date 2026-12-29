@@ -209,8 +209,10 @@ fun TradingScreen(
         item {
             PublicIpWhitelistCard(
                 publicIp = uiState.publicIpAddress,
+                publicIpv6 = uiState.publicIpv6Address,
                 isLoading = uiState.isLoadingPublicIp,
                 errorMessage = uiState.publicIpError,
+                isWarning = uiState.isIpWhitelistError,
                 onRefresh = onRefreshPublicIp,
                 onCopy = { ip ->
                     copyToClipboard(context, "IP Whitelist Exchange", ip)
@@ -274,18 +276,35 @@ fun TradingScreen(
 
         if (uiState.errorMessage != null) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = StatusErrorDark.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = uiState.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StatusError,
-                        modifier = Modifier.padding(12.dp),
+                if (uiState.isIpWhitelistError) {
+                    IpWhitelistErrorCard(
+                        exchangeLabel = uiState.selectedExchange.label,
+                        rawError = uiState.errorMessage,
+                        publicIp = uiState.publicIpAddress,
+                        isRefreshing = uiState.isLoadingAccount,
+                        onCopyIp = { ip ->
+                            copyToClipboard(context, "IP Whitelist Exchange", ip)
+                            onNotify("Alamat IP disalin: $ip")
+                        },
+                        onRetry = {
+                            onRefreshPublicIp()
+                            onRefreshAccount()
+                        },
                     )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = StatusErrorDark.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = uiState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusError,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
                 }
             }
         }
@@ -583,6 +602,7 @@ fun TradingScreen(
                 exchange = uiState.selectedExchange,
                 isConnected = uiState.isCurrentExchangeConnected,
                 publicIp = uiState.publicIpAddress,
+                publicIpv6 = uiState.publicIpv6Address,
                 isLoadingPublicIp = uiState.isLoadingPublicIp,
                 publicIpError = uiState.publicIpError,
                 onRefreshPublicIp = onRefreshPublicIp,
@@ -616,10 +636,106 @@ private fun TickerStat(label: String, value: String) {
 }
 
 @Composable
+private fun IpWhitelistErrorCard(
+    exchangeLabel: String,
+    rawError: String,
+    publicIp: String?,
+    isRefreshing: Boolean,
+    onCopyIp: (String) -> Unit,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = StatusErrorDark.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ip_whitelist_error_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = StatusError,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "IP Belum Terdaftar di $exchangeLabel (HTTP 401)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = StatusError,
+                )
+            }
+            Text(
+                text = "Server $exchangeLabel menolak permintaan karena alamat IP perangkat Anda tidak ada di IP Whitelist API Key (sering terjadi saat IP seluler/Wi-Fi/VPN berubah atau beda jalur IPv4/IPv6). Koneksi aplikasi kini diprioritaskan lewat IPv4.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Cara mengatasi:\n" +
+                    "1. Salin IP aktif di kartu IP API di atas.\n" +
+                    "2. Buka $exchangeLabel → API Management → Edit API Key.\n" +
+                    "3. Tambahkan IP tersebut ke IP Access Restriction lalu Simpan.\n" +
+                    "   (Jika memakai IP dinamis, opsi unrestricted bisa dipakai — pastikan izin Withdraw tetap MATI.)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = rawError,
+                style = MonoDataText.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                color = StatusError.copy(alpha = 0.9f),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { publicIp?.let(onCopyIp) },
+                    enabled = !publicIp.isNullOrBlank(),
+                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("ip_error_copy_ip_btn"),
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp), tint = NemCyan)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Salin IP", color = NemCyan)
+                }
+                Button(
+                    onClick = onRetry,
+                    enabled = !isRefreshing,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NemTealDark,
+                        contentColor = NemTeal,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("ip_error_retry_btn"),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Coba Lagi")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PublicIpWhitelistCard(
     publicIp: String?,
+    publicIpv6: String? = null,
     isLoading: Boolean,
     errorMessage: String?,
+    isWarning: Boolean = false,
     onRefresh: () -> Unit,
     onCopy: (String) -> Unit,
     compact: Boolean = false,
@@ -629,8 +745,11 @@ private fun PublicIpWhitelistCard(
             .fillMaxWidth()
             .testTag(if (compact) "api_sheet_ip_whitelist_card" else "trading_ip_whitelist_card"),
         shape = RoundedCornerShape(12.dp),
-        color = SlateCard,
-        border = BorderStroke(1.dp, NemCyan.copy(alpha = 0.35f)),
+        color = if (isWarning) StatusErrorDark.copy(alpha = 0.35f) else SlateCard,
+        border = BorderStroke(
+            width = if (isWarning) 1.5.dp else 1.dp,
+            color = if (isWarning) StatusError.copy(alpha = 0.7f) else NemCyan.copy(alpha = 0.35f),
+        ),
     ) {
         Column(modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)) {
             Row(
@@ -706,6 +825,39 @@ private fun PublicIpWhitelistCard(
                     Text("Salin", style = MaterialTheme.typography.labelMedium)
                 }
             }
+            if (!publicIpv6.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "IPv6:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = publicIpv6,
+                        style = MonoDataText.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                        color = NemCyan,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { onCopy(publicIpv6) },
+                        modifier = Modifier.testTag(if (compact) "api_sheet_copy_ipv6_btn" else "trading_copy_ipv6_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Salin alamat IPv6",
+                            tint = NemCyan,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
             if (!errorMessage.isNullOrBlank() && publicIp.isNullOrBlank()) {
                 Text(
                     text = errorMessage,
@@ -724,6 +876,7 @@ private fun ExchangeApiSheetContent(
     exchange: ExchangeId,
     isConnected: Boolean,
     publicIp: String?,
+    publicIpv6: String?,
     isLoadingPublicIp: Boolean,
     publicIpError: String?,
     onRefreshPublicIp: () -> Unit,
@@ -771,6 +924,7 @@ private fun ExchangeApiSheetContent(
 
         PublicIpWhitelistCard(
             publicIp = publicIp,
+            publicIpv6 = publicIpv6,
             isLoading = isLoadingPublicIp,
             errorMessage = publicIpError,
             onRefresh = onRefreshPublicIp,

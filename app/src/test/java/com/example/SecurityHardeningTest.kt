@@ -128,6 +128,17 @@ class SecurityHardeningTest {
     }
 
     @Test
+    fun isIpWhitelistError_detectsIllegalIpAndIgnoresOtherErrors() {
+        val fn = com.example.core.network.ExchangeTradingClient.Companion::isIpWhitelistError
+        assertTrue(fn("""Exchange HTTP 401: {"code":401,"message":"Illegal of IP"}"""))
+        assertTrue(fn("""Exchange HTTP 401: {"code":401,"message":"Illegal IP"}"""))
+        assertTrue(fn("""Exchange HTTP 401: {"code":400006,"message":"The IP address is not in the API whitelist"}"""))
+        assertFalse(fn("""Exchange HTTP 401: {"code":401,"message":"Invalid signature"}"""))
+        assertFalse(fn("""Exchange HTTP 400: {"code":400,"message":"Insufficient balance"}"""))
+        assertFalse(fn(null))
+    }
+
+    @Test
     fun appUpdateChecker_validatesVersionAndGithubHttpsAllowlist() {
         val checker = com.example.core.network.AppUpdateChecker
         assertTrue(checker.isNewerVersion("v1.2.0", "1.1.0"))

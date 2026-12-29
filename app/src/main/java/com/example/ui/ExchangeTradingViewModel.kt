@@ -32,6 +32,7 @@ data class TradingUiState(
     val isLoadingAccount: Boolean = false,
     val isSubmittingOrder: Boolean = false,
     val publicIpAddress: String? = null,
+    val publicIpv6Address: String? = null,
     val isLoadingPublicIp: Boolean = false,
     val publicIpError: String? = null,
     val statusMessage: String? = null,
@@ -39,6 +40,8 @@ data class TradingUiState(
 ) {
     val isCurrentExchangeConnected: Boolean
         get() = if (selectedExchange == ExchangeId.POLONIEX) isPoloniexConnected else isGateIoConnected
+    val isIpWhitelistError: Boolean
+        get() = ExchangeTradingClient.isIpWhitelistError(errorMessage)
 }
 
 class ExchangeTradingViewModel(
@@ -109,11 +112,14 @@ class ExchangeTradingViewModel(
     fun refreshPublicIp() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingPublicIp = true, publicIpError = null) }
-            tradingClient.fetchPublicIp().fold(
+            val ipv4Res = tradingClient.fetchPublicIp()
+            val ipv6 = tradingClient.fetchPublicIpv6()
+            ipv4Res.fold(
                 onSuccess = { ip ->
                     _uiState.update {
                         it.copy(
                             publicIpAddress = ip,
+                            publicIpv6Address = ipv6?.takeIf { v6 -> v6 != ip },
                             isLoadingPublicIp = false,
                             publicIpError = null,
                         )
@@ -122,8 +128,10 @@ class ExchangeTradingViewModel(
                 onFailure = { err ->
                     _uiState.update {
                         it.copy(
+                            publicIpAddress = ipv6 ?: it.publicIpAddress,
+                            publicIpv6Address = null,
                             isLoadingPublicIp = false,
-                            publicIpError = err.message ?: "Gagal memuat alamat IP publik",
+                            publicIpError = if (ipv6 != null) null else (err.message ?: "Gagal memuat alamat IP publik"),
                         )
                     }
                 },
@@ -188,14 +196,24 @@ class ExchangeTradingViewModel(
             val creds = loadDecryptedCredentials(exchange) ?: return@launch
             _uiState.update { it.copy(isLoadingAccount = true, errorMessage = null) }
             val balRes = tradingClient.fetchBalances(exchange, creds)
-            val ordRes = tradingClient.fetchOpenOrders(exchange, creds, symbol)
+            val balErr = balRes.exceptionOrNull()?.message
+            val isIpErr = ExchangeTradingClient.isIpWhitelistError(balErr)
+            val ordRes = if (isIpErr) {
+                Result.success(emptyList())
+            } else {
+                tradingClient.fetchOpenOrders(exchange, creds, symbol)
+            }
+            val finalErr = balErr ?: ordRes.exceptionOrNull()?.message
             _uiState.update {
                 it.copy(
                     balances = balRes.getOrDefault(emptyList()),
                     openOrders = ordRes.getOrDefault(emptyList()),
                     isLoadingAccount = false,
-                    errorMessage = balRes.exceptionOrNull()?.message ?: ordRes.exceptionOrNull()?.message,
+                    errorMessage = finalErr,
                 )
+            }
+            if (ExchangeTradingClient.isIpWhitelistError(finalErr)) {
+                refreshPublicIp()
             }
         }
     }
@@ -234,6 +252,9 @@ class ExchangeTradingViewModel(
                 onFailure = { err ->
                     val msg = err.message ?: "Gagal mengirim order"
                     _uiState.update { it.copy(isSubmittingOrder = false, errorMessage = msg) }
+                    if (ExchangeTradingClient.isIpWhitelistError(msg)) {
+                        refreshPublicIp()
+                    }
                     onDone(false, msg)
                 },
             )
@@ -250,7 +271,11 @@ class ExchangeTradingViewModel(
                     refreshAccountIfConnected()
                 },
                 onFailure = { err ->
-                    _uiState.update { it.copy(errorMessage = err.message ?: "Gagal membatalkan order") }
+                    val msg = err.message ?: "Gagal membatalkan order"
+                    _uiState.update { it.copy(errorMessage = msg) }
+                    if (ExchangeTradingClient.isIpWhitelistError(msg)) {
+                        refreshPublicIp()
+                    }
                 },
             )
         }
