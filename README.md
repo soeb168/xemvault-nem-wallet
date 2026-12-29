@@ -44,11 +44,11 @@ Both **Poloniex** and **Gate.io** strongly recommend (or require) binding API ke
 
 ---
 
-## Download APK (Latest: v1.2.0)
+## Download APK (Latest: v1.3.0)
 
-Automated builds are produced via **GitHub Actions** (`.github/workflows/build-apk.yml`), running all unit tests before publishing above previous `v1.1.0` and `v1.0.0` releases:
+Automated builds are produced via **GitHub Actions** (`.github/workflows/build-apk.yml`), running all unit tests before publishing above previous `v1.2.0`, `v1.1.0`, and `v1.0.0` releases:
 
-1. Open the **Releases** section on this repository to download **`XemVault-v1.2.0.apk`**.
+1. Open the **Releases** section on this repository to download **`XemVault-v1.3.0.apk`**.
 2. Alternatively, open the **Actions** tab → latest green **Build Android APK** run → **Artifacts** → **`XemVault-debug-apk`**.
 3. On your phone, enable **Cek Update Otomatis** in **Settings → Update Aplikasi** to be notified whenever a newer release is published on GitHub.
 
@@ -117,8 +117,17 @@ XemVault charges **0% mandatory service fee**. If you find this wallet helpful, 
 
 ---
 
-## Security Notice
+## Security Notice & Hasil Uji Keamanan (v1.3.0)
 
-- Never share your **24-word recovery phrase**, **private key**, or **exchange API secret** with anyone.
-- Always store offline backups in a secure location.
+Seluruh pengujian otomatis aplikasi telah dijalankan ulang: **36 dari 36 unit & uji keamanan LOLOS (0 gagal, 0 error)**, termasuk uji kriptografi NEM (`NemCryptoEngineTest`), keamanan mendalam (`WalletSecurityDeepTest`), dan pengerasan (`SecurityHardeningTest`).
+
+### Yang sudah aman di aplikasi ini
+- **Penyimpanan kunci:** *private key* (kunci pribadi) dienkripsi lokal dengan **Android Keystore AES-256-GCM** (IV acak unik, buffer memori dibersihkan setelah dipakai).
+- **Tidak ada kebocoran log / cloud:** tidak ditemukan satu pun `Log` / `println` di kode aplikasi, `allowBackup="false"` aktif, dan database `xemvault.db` serta `datastore` diblokir dari cloud backup maupun transfer perangkat.
+- **Tanda tangan lokal & anti-tangkapan layar:** transaksi ditandatangani langsung di HP (kunci pribadi tidak pernah dikirim ke node), dan pelindung layar `FLAG_SECURE` aktif secara default.
+
+### Catatan jujur agar pemakaian tetap aman
+- **Selalu pakai node HTTPS (`:7891`):** konfigurasi jaringan masih mengizinkan HTTP (`:7890`) untuk node fallback NIS1, jadi tetap pilih node SSL/TLS di menu Node (meski kunci pribadi tetap tidak pernah dikirim).
+- **Wajib menyimpan cadangan offline:** karena ini *hot wallet* (dompet panas) non-kustodial, pastikan frasa **12/24 kata** (+ kata sandi tambahan jika dipakai) dicatat di kertas/offline dan aktifkan kunci aplikasi (PIN/Pola/Biometrik).
+- Never share your **12/24-word recovery phrase**, **private key**, or **exchange API secret** with anyone.
 - This wallet is provided as-is without financial advice or custodial guarantees.

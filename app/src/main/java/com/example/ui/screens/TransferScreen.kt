@@ -68,8 +68,6 @@ import com.example.core.security.NemNetwork
 import com.example.core.security.QrCodeGenerator
 import com.example.core.security.SignedNemTransaction
 import com.example.ui.XemUiState
-import com.example.ui.components.CoffeeSupportBannerCard
-import com.example.ui.components.CoffeeSupportSheetContent
 import com.example.ui.components.ContactsSheetContent
 import com.example.ui.components.LatencyPill
 import com.example.ui.components.OfflineSigningCard
@@ -121,7 +119,7 @@ fun TransferScreen(
             item {
                 SectionHeader(
                     title = "Transaksi XEM Aman",
-                    subtitle = "Validasi alamat, pilih kontak, hitung biaya NIS1, & Traktir Kopi",
+                    subtitle = "Validasi alamat, pilih kontak, & hitung biaya NIS1",
                 )
             }
 
@@ -262,7 +260,6 @@ private fun SendAndAnnounceSection(
     var amountStr by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var showConfirmSheet by remember { mutableStateOf(false) }
-    var showCoffeeSheet by remember { mutableStateOf(false) }
     var showContactsSheet by remember { mutableStateOf(false) }
     var contactsStartAddMode by remember { mutableStateOf(false) }
     var contactsPrefillAddr by remember { mutableStateOf("") }
@@ -497,9 +494,6 @@ private fun SendAndAnnounceSection(
             onFetchNetworkTime = onFetchNetworkTime,
             onNotify = onNotify,
         )
-
-        // Voluntary Traktir Kopi banner placed at the bottom of the Send menu
-        CoffeeSupportBannerCard(onClick = { showCoffeeSheet = true })
     }
 
     if (showContactsSheet) {
@@ -521,25 +515,6 @@ private fun SendAndAnnounceSection(
                     onNotify("Penerima diisi: ${contact.name}")
                 },
                 onNotify = onNotify,
-            )
-        }
-    }
-
-    if (showCoffeeSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showCoffeeSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            CoffeeSupportSheetContent(
-                onNotify = onNotify,
-                onFillXemRecipient = { xemAddr ->
-                    recipient = xemAddr
-                    showCoffeeSheet = false
-                    onNotify("Alamat XEM Traktir Kopi diisi ke kolom tujuan")
-                },
-                onClose = { showCoffeeSheet = false },
             )
         }
     }

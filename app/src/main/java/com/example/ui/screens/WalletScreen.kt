@@ -85,8 +85,6 @@ import com.example.ui.XemUiState
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.WorldCatalog
 import com.example.ui.components.AllCurrenciesSheetContent
-import com.example.ui.components.CoffeeSupportBannerCard
-import com.example.ui.components.CoffeeSupportSheetContent
 import com.example.ui.components.ContactsSheetContent
 import com.example.ui.components.CopyAddressChip
 import com.example.ui.components.InfoTag
@@ -151,7 +149,6 @@ fun WalletScreen(
     var showSwitchWalletSheet by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showAllCurrenciesSheet by remember { mutableStateOf(false) }
-    var showCoffeeSheet by remember { mutableStateOf(false) }
     var selectedTxForDetail by remember { mutableStateOf<TransactionEntity?>(null) }
     var showContactsSheet by remember { mutableStateOf(false) }
     var prefillContactAddr by remember { mutableStateOf("") }
@@ -255,10 +252,6 @@ fun WalletScreen(
             }
 
             item {
-                CoffeeSupportBannerCard(onClick = { showCoffeeSheet = true })
-            }
-
-            item {
                 SectionHeader(
                     title = strings.onChainActivity,
                     subtitle = if (uiState.preferences.lastGlobalSyncMs > 0L) {
@@ -348,24 +341,6 @@ fun WalletScreen(
                 onDeleteContact = onDeleteContact,
                 onPickContact = null,
                 onNotify = onCopyMessage,
-            )
-        }
-    }
-
-    if (showCoffeeSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showCoffeeSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            CoffeeSupportSheetContent(
-                onNotify = onCopyMessage,
-                onFillXemRecipient = {
-                    showCoffeeSheet = false
-                    onNavigateToTransfer(0)
-                },
-                onClose = { showCoffeeSheet = false },
             )
         }
     }

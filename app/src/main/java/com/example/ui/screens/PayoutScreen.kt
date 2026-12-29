@@ -71,8 +71,6 @@ import com.example.core.data.NodeEntity
 import com.example.core.data.PayoutRuleEntity
 import com.example.core.security.NemAddressValidator
 import com.example.ui.XemUiState
-import com.example.ui.components.CoffeeSupportBannerCard
-import com.example.ui.components.CoffeeSupportSheetContent
 import com.example.ui.components.InfoTag
 import com.example.ui.components.LatencyPill
 import com.example.ui.components.SectionHeader
@@ -105,7 +103,6 @@ fun PayoutScreen(
     onNotify: (String) -> Unit,
 ) {
     var showAddRuleSheet by remember { mutableStateOf(false) }
-    var showCoffeeSheet by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -143,10 +140,6 @@ fun PayoutScreen(
                     rulesCount = uiState.payoutRules.size,
                     onlineNodesCount = uiState.onlineNetworkNodesCount,
                 )
-            }
-
-            item {
-                CoffeeSupportBannerCard(onClick = { showCoffeeSheet = true })
             }
 
             item {
@@ -296,19 +289,6 @@ fun PayoutScreen(
         }
     }
 
-    if (showCoffeeSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showCoffeeSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            CoffeeSupportSheetContent(
-                onNotify = onNotify,
-                onClose = { showCoffeeSheet = false },
-            )
-        }
-    }
 }
 
 @Composable

@@ -68,23 +68,25 @@ fun CoffeeSupportBannerCard(
 ) {
     val accent = MaterialTheme.colorScheme.secondary
     VaultCard(
-        borderColor = accent.copy(alpha = 0.45f),
+        borderColor = accent.copy(alpha = 0.4f),
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("coffee_support_banner_card"),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val isPreview = LocalInspectionMode.current
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
-                modifier = Modifier.size(56.dp),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                modifier = Modifier.size(36.dp),
             ) {
                 AsyncImage(
                     model = R.drawable.img_warm_coffee_1798458383082,
@@ -95,23 +97,27 @@ fun CoffeeSupportBannerCard(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = "Traktir Kopi (Gratis Fee Layanan)",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    text = "Traktir Kopi",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = accent,
+                    maxLines = 1,
                 )
                 Text(
-                    text = "Transaksi 0% fee aplikasi. Dukung pengembangan lewat USDT (BEP-20) atau koin XEM.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Dukungan sukarela • 0% fee aplikasi",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
             TextButton(
                 onClick = onClick,
-                modifier = Modifier.testTag("open_coffee_support_btn"),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("open_coffee_support_btn"),
             ) {
-                Text("Dukung", color = accent, fontWeight = FontWeight.SemiBold)
+                Text("Dukung", color = accent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             }
         }
     }
