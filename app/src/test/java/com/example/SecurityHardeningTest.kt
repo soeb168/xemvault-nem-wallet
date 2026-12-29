@@ -126,4 +126,21 @@ class SecurityHardeningTest {
         assertTrue(com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("<html>Error</html>") == null)
         assertTrue(com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("   ") == null)
     }
+
+    @Test
+    fun appUpdateChecker_validatesVersionAndGithubHttpsAllowlist() {
+        val checker = com.example.core.network.AppUpdateChecker
+        assertTrue(checker.isNewerVersion("v1.2.0", "1.1.0"))
+        assertTrue(checker.isNewerVersion("v1.10.0", "1.2.0"))
+        assertFalse(checker.isNewerVersion("v1.2.0", "1.2.0"))
+        assertFalse(checker.isNewerVersion("v1.0.9", "1.2.0"))
+        assertFalse(checker.isNewerVersion("invalid-tag", "1.2.0"))
+
+        assertTrue(checker.validateGithubHttpsUrl("https://github.com/soeb168/xemvault-nem-wallet/releases/latest").isSuccess)
+        assertTrue(checker.validateGithubHttpsUrl("https://objects.githubusercontent.com/some/path/XemVault-v1.2.0.apk").isSuccess)
+        assertTrue(checker.validateGithubHttpsUrl("http://github.com/soeb168/xemvault-nem-wallet/releases").isFailure)
+        assertTrue(checker.validateGithubHttpsUrl("https://github.com@evil.example/app.apk").isFailure)
+        assertTrue(checker.validateGithubHttpsUrl("https://evil.example/XemVault-v1.2.0.apk").isFailure)
+        assertTrue(checker.validateGithubHttpsUrl("https://github.com:8443/soeb168/xemvault-nem-wallet").isFailure)
+    }
 }

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -39,7 +42,10 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -61,9 +67,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.core.network.AppUpdateChecker
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.WorldCatalog
 import com.example.core.network.ContactSubmitResult
@@ -90,6 +99,8 @@ fun SettingsScreen(
     onToggleTxNotifications: (Boolean) -> Unit,
     onToggleTxNotificationSound: (Boolean) -> Unit,
     onSendTestNotification: () -> Unit,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onCheckForUpdate: () -> Unit,
     onSelectNetwork: (String) -> Unit,
     onSavePasswordLock: (password: String, biometricEnabled: Boolean, onDone: (Boolean, String) -> Unit) -> Unit,
     onSavePatternLock: (dots: List<Int>, biometricEnabled: Boolean, onDone: (Boolean, String) -> Unit) -> Unit,
@@ -113,6 +124,7 @@ fun SettingsScreen(
     onNotify: (String) -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
     val strings = LocalAppStrings.current
     var showLanguageSheet by remember { mutableStateOf(false) }
     var showCurrencySheet by remember { mutableStateOf(false) }
@@ -552,14 +564,195 @@ fun SettingsScreen(
             SettingsActionCard(
                 icon = Icons.Rounded.Feedback,
                 title = strings.contactUs,
-                subtitle = if (uiState.preferences.contactSheetUrl.isBlank()) {
-                    "Kirim pesan/saran ke Google Sheet Anda (atur link Apps Script / Sheet)"
-                } else {
-                    "Terhubung ke Google Sheet • Ketuk untuk kirim pesan atau masukan"
-                },
+                subtitle = "Kirim pesan, saran, atau laporan kendala langsung dari aplikasi",
                 modifier = Modifier.testTag("settings_contact_us_card"),
                 onClick = { showContactUsSheet = true },
             )
+        }
+
+        // App Auto-Update Checker Card (GitHub Releases HTTPS)
+        item {
+            val updateInfo = uiState.updateInfo
+            val hasUpdate = updateInfo?.hasUpdate == true
+            val badgeText = when {
+                uiState.isCheckingUpdate -> "MEMERIKSA"
+                hasUpdate -> "UPDATE BARU"
+                updateInfo != null -> "TERBARU"
+                else -> "v${BuildConfig.VERSION_NAME}"
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_app_update_card"),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (hasUpdate) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = if (hasUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Update Aplikasi",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                InfoTag(
+                                    text = badgeText,
+                                    containerColor = if (hasUpdate) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = if (hasUpdate) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                            Text(
+                                text = "Versi terpasang: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cek Update Otomatis",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Periksa rilis terbaru GitHub setiap kali wallet dibuka",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = uiState.preferences.autoCheckUpdatesEnabled,
+                            onCheckedChange = onToggleAutoCheckUpdates,
+                            modifier = Modifier.testTag("auto_check_updates_switch"),
+                        )
+                    }
+
+                    if (updateInfo != null && hasUpdate) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "Tersedia: ${updateInfo.releaseTitle} (v${updateInfo.latestVersion})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (updateInfo.releaseNotes.isNotBlank()) {
+                                    Text(
+                                        text = updateInfo.releaseNotes.take(260),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        val targetUrl = updateInfo.apkDownloadUrl ?: updateInfo.releasePageUrl
+                                        val valid = AppUpdateChecker.validateGithubHttpsUrl(targetUrl)
+                                        valid.fold(
+                                            onSuccess = { url ->
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                }.onFailure {
+                                                    onNotify("Tidak dapat membuka browser untuk mengunduh pembaruan.")
+                                                }
+                                            },
+                                            onFailure = { err ->
+                                                onNotify(err.message ?: "URL pembaruan tidak valid.")
+                                            },
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("download_app_update_btn"),
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Unduh Update v${updateInfo.latestVersion}")
+                                }
+                            }
+                        }
+                    } else if (updateInfo != null) {
+                        Text(
+                            text = "Anda sudah memakai versi terbaru (v${updateInfo.currentVersion}).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else if (!uiState.updateError.isNullOrBlank()) {
+                        Text(
+                            text = uiState.updateError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onCheckForUpdate,
+                        enabled = !uiState.isCheckingUpdate,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("check_app_update_btn"),
+                    ) {
+                        if (uiState.isCheckingUpdate) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Memeriksa Pembaruan…")
+                        } else {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Cek Update Sekarang")
+                        }
+                    }
+
+                    Text(
+                        text = "Cara update di HP: Aktifkan Cek Update Otomatis. Saat rilis baru tersedia di GitHub, ketuk tombol Unduh Update → buka file APK yang selesai diunduh (izinkan install dari browser jika diminta Android). Data wallet tetap aman selama APK memakai kunci yang sama.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         // Voluntary Coffee Support (replaces mandatory service fee)

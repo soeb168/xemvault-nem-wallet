@@ -628,43 +628,42 @@ private fun PublicIpWhitelistCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(if (compact) "api_sheet_ip_whitelist_card" else "trading_ip_whitelist_card"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = SlateCard,
         border = BorderStroke(1.dp, NemCyan.copy(alpha = 0.35f)),
     ) {
-        Column(
-            modifier = Modifier.padding(if (compact) 12.dp else 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Column(modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Public,
-                        contentDescription = null,
-                        tint = NemCyan,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Column {
-                        Text(
-                            text = "Alamat IP Whitelist API",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Untuk izin IP di Poloniex & Gate.io",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                Icon(
+                    imageVector = Icons.Rounded.Public,
+                    contentDescription = null,
+                    tint = NemCyan,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "IP API:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val displayText = when {
+                    !publicIp.isNullOrBlank() -> publicIp
+                    isLoading -> "Memuat…"
+                    else -> "—"
                 }
+                Text(
+                    text = displayText,
+                    style = MonoDataText.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                    ),
+                    color = if (!publicIp.isNullOrBlank()) NemTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
                 IconButton(
                     onClick = onRefresh,
                     enabled = !isLoading,
@@ -672,7 +671,7 @@ private fun PublicIpWhitelistCard(
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
                             color = NemCyan,
                         )
@@ -681,70 +680,39 @@ private fun PublicIpWhitelistCard(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Muat ulang alamat IP publik",
                             tint = NemCyan,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = ObsidianBackground,
-                border = BorderStroke(1.dp, SlateBorder),
-            ) {
-                Row(
+                Button(
+                    onClick = { publicIp?.let(onCopy) },
+                    enabled = !publicIp.isNullOrBlank(),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NemTealDark,
+                        contentColor = NemTeal,
+                    ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag(if (compact) "api_sheet_copy_ip_btn" else "trading_copy_ip_btn"),
                 ) {
-                    val displayText = when {
-                        !publicIp.isNullOrBlank() -> publicIp
-                        isLoading -> "Mendeteksi IP publik…"
-                        else -> "IP belum tersedia"
-                    }
-                    Text(
-                        text = displayText,
-                        style = MonoDataText.copy(fontWeight = FontWeight.Bold),
-                        color = if (!publicIp.isNullOrBlank()) NemTeal else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Salin alamat IP",
+                        modifier = Modifier.size(14.dp),
                     )
-                    Button(
-                        onClick = { publicIp?.let(onCopy) },
-                        enabled = !publicIp.isNullOrBlank(),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NemTealDark,
-                            contentColor = NemTeal,
-                        ),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag(if (compact) "api_sheet_copy_ip_btn" else "trading_copy_ip_btn"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "Salin alamat IP",
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Salin IP", style = MaterialTheme.typography.labelLarge)
-                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text("Salin", style = MaterialTheme.typography.labelMedium)
                 }
             }
-
             if (!errorMessage.isNullOrBlank() && publicIp.isNullOrBlank()) {
                 Text(
-                    text = "$errorMessage — ketuk ikon muat ulang untuk mencoba lagi.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusError,
-                )
-            } else {
-                Text(
-                    text = "IP publik dapat berubah saat berpindah Wi-Fi atau paket data. Perbarui whitelist di Poloniex/Gate.io jika muncul error izin IP.",
+                    text = errorMessage,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = StatusError,
+                    maxLines = 1,
+                    modifier = Modifier.padding(bottom = 4.dp, end = 8.dp),
                 )
             }
         }

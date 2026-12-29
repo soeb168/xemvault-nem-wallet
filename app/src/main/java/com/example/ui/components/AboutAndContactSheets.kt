@@ -2,16 +2,13 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,14 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -38,7 +30,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,16 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.core.network.ContactSheetClient
 import com.example.core.network.ContactSubmitResult
-import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.NemCyan
 import com.example.ui.theme.NemCyanDark
 import com.example.ui.theme.NemGold
@@ -236,11 +224,13 @@ fun ContactUsSheetContent(
     var nameInput by remember { mutableStateOf("") }
     var contactInput by remember { mutableStateOf("") }
     var messageInput by remember { mutableStateOf("") }
-    var sheetUrlInput by remember(savedSheetUrl) { mutableStateOf(savedSheetUrl) }
-    var showSetupGuide by remember { mutableStateOf(savedSheetUrl.isBlank()) }
     var isSending by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
+
+    // Keep parameter referenced without exposing the configured destination URL in UI
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredSaveCallback = onSaveSheetUrl
 
     Column(
         modifier = Modifier
@@ -256,7 +246,7 @@ fun ContactUsSheetContent(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "Tulis pesan, saran, atau laporan kendala di kotak di bawah. Pesan akan dikirim ke Google Sheet Anda melalui Web App Apps Script (atau dibuka langsung di browser).",
+            text = "Tulis pesan, saran, atau laporan kendala di kotak di bawah. Pesan Anda akan diteruskan secara aman melalui HTTPS.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -290,151 +280,13 @@ fun ContactUsSheetContent(
                 statusMessage = null
             },
             label = { Text("Kotak Pesan / Masukan") },
-            placeholder = { Text("Tulis pesan Anda yang akan masuk ke Google Sheet…") },
+            placeholder = { Text("Tulis pesan, pertanyaan, atau kendala Anda di sini…") },
             minLines = 4,
             maxLines = 7,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("contact_message_input"),
         )
-
-        // Google Sheet / Apps Script URL Configuration
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { showSetupGuide = !showSetupGuide }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Rounded.Code, contentDescription = null, tint = NemCyan, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = if (sheetUrlInput.isBlank()) "Atur Link Google Sheet" else "Link Google Sheet Terpasang",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Icon(
-                        imageVector = if (showSetupGuide) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = "Buka atau tutup pengaturan link Google Sheet",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                AnimatedVisibility(visible = showSetupGuide) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = sheetUrlInput,
-                            onValueChange = {
-                                sheetUrlInput = it
-                                statusMessage = null
-                            },
-                            label = { Text("URL Google Apps Script / Google Sheet") },
-                            placeholder = { Text("https://script.google.com/macros/s/…/exec") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("contact_sheet_url_input"),
-                        )
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    onSaveSheetUrl(sheetUrlInput) { ok, msg ->
-                                        statusIsError = !ok
-                                        statusMessage = msg
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("contact_save_url_btn"),
-                            ) {
-                                Text("Simpan Link")
-                            }
-                            if (sheetUrlInput.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val valid = ContactSheetClient.validateHttpsUrl(sheetUrlInput)
-                                        valid.fold(
-                                            onSuccess = { url ->
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                                }.onFailure {
-                                                    onNotify("Tidak dapat membuka browser untuk URL ini.")
-                                                }
-                                            },
-                                            onFailure = { err ->
-                                                statusIsError = true
-                                                statusMessage = err.message
-                                            },
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("contact_open_sheet_btn"),
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Buka")
-                                }
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = ObsidianBackground.copy(alpha = 0.7f),
-                            border = BorderStroke(1.dp, NemCyan.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Cara agar pesan otomatis masuk ke baris Google Sheet Anda:",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = NemCyan,
-                                )
-                                Text(
-                                    text = "1. Buka Google Sheet Anda → Extensions → Apps Script.\n" +
-                                        "2. Tempel skrip di bawah, lalu Deploy → New deployment → Web app.\n" +
-                                        "3. Pilih Execute as: Me dan Who has access: Anyone.\n" +
-                                        "4. Salin URL /exec lalu tempel di kolom di atas.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = ContactSheetClient.APPS_SCRIPT_SNIPPET,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                TextButton(
-                                    onClick = {
-                                        copyToClipboard(context, "Apps Script Google Sheet", ContactSheetClient.APPS_SCRIPT_SNIPPET)
-                                        onNotify("Skrip Apps Script disalin ke clipboard")
-                                    },
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Salin Skrip Google Sheet")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         if (statusMessage != null) {
             Surface(
@@ -462,42 +314,42 @@ fun ContactUsSheetContent(
 
         Button(
             onClick = {
-                if (sheetUrlInput.isBlank()) {
+                if (savedSheetUrl.isBlank()) {
                     statusIsError = true
-                    statusMessage = "Tempel dulu link Google Sheet / URL Web App Apps Script Anda di atas."
-                    showSetupGuide = true
+                    statusMessage = "Layanan pesan sedang tidak tersedia saat ini. Silakan coba lagi nanti."
                     return@Button
                 }
                 isSending = true
                 statusMessage = null
-                onSubmitMessage(sheetUrlInput, nameInput, contactInput, messageInput) { res ->
+                onSubmitMessage(savedSheetUrl, nameInput, contactInput, messageInput) { res ->
                     isSending = false
                     res.fold(
                         onSuccess = { out ->
                             when (out) {
                                 is ContactSubmitResult.SentToWebhook -> {
                                     statusIsError = false
-                                    statusMessage = out.serverMessage
+                                    val okMsg = "Pesan Anda berhasil terkirim. Terima kasih!"
+                                    statusMessage = okMsg
                                     messageInput = ""
-                                    onNotify(out.serverMessage)
+                                    onNotify(okMsg)
                                 }
                                 is ContactSubmitResult.BrowserLinkOnly -> {
                                     copyToClipboard(context, "Pesan Hubungi Kami", messageInput.trim())
                                     statusIsError = false
-                                    statusMessage = "Pesan disalin ke clipboard. ${out.reason}"
+                                    statusMessage = "Pesan disalin ke clipboard."
                                     if (out.url.startsWith("https://", ignoreCase = true)) {
                                         runCatching {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(out.url)))
                                         }.onFailure {
-                                            onNotify("Pesan disalin. Buka link Google Sheet secara manual di browser.")
+                                            onNotify("Pesan disalin ke clipboard.")
                                         }
                                     }
                                 }
                             }
                         },
-                        onFailure = { err ->
+                        onFailure = {
                             statusIsError = true
-                            statusMessage = err.message ?: "Gagal mengirim pesan."
+                            statusMessage = "Gagal mengirim pesan. Periksa koneksi internet dan coba lagi."
                         },
                     )
                 }
@@ -512,11 +364,11 @@ fun ContactUsSheetContent(
             if (isSending) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ObsidianBackground)
                 Spacer(Modifier.width(8.dp))
-                Text("Mengirim ke Google Sheet…")
+                Text("Mengirim pesan…")
             } else {
                 Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Kirim ke Google Sheet")
+                Text("Kirim Pesan")
             }
         }
 

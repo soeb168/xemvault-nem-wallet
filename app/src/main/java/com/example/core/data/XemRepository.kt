@@ -928,6 +928,10 @@ class XemRepository(
         return notificationHelper?.notifyTest(soundEnabled = currentPrefs.txNotificationSoundEnabled) ?: false
     }
 
+    suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        prefs.setAutoCheckUpdatesEnabled(enabled)
+    }
+
     suspend fun addPayoutRule(
         nodeUrl: String,
         nodeName: String,

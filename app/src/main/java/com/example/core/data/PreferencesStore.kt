@@ -43,6 +43,7 @@ data class VaultPreferences(
     val screenShieldEnabled: Boolean = true,
     val txNotificationsEnabled: Boolean = true,
     val txNotificationSoundEnabled: Boolean = true,
+    val autoCheckUpdatesEnabled: Boolean = true,
     val contactSheetUrl: String = PreferencesStore.DEFAULT_CONTACT_SHEET_URL,
     // Wallet lock (Password, Pattern, Fingerprint/Biometric)
     val walletLockEnabled: Boolean = false,
@@ -98,6 +99,7 @@ class PreferencesStore(private val context: Context) {
         val SCREEN_SHIELD = booleanPreferencesKey("screen_shield_enabled")
         val TX_NOTIFICATIONS_ENABLED = booleanPreferencesKey("tx_notifications_enabled")
         val TX_NOTIFICATION_SOUND = booleanPreferencesKey("tx_notification_sound_enabled")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates_enabled")
         val CONTACT_SHEET_URL = stringPreferencesKey("contact_sheet_url")
         val WALLET_LOCK_ENABLED = booleanPreferencesKey("wallet_lock_enabled")
         val WALLET_LOCK_TYPE = stringPreferencesKey("wallet_lock_type")
@@ -148,6 +150,7 @@ class PreferencesStore(private val context: Context) {
             screenShieldEnabled = prefs[Keys.SCREEN_SHIELD] ?: true,
             txNotificationsEnabled = prefs[Keys.TX_NOTIFICATIONS_ENABLED] ?: true,
             txNotificationSoundEnabled = prefs[Keys.TX_NOTIFICATION_SOUND] ?: true,
+            autoCheckUpdatesEnabled = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             contactSheetUrl = prefs[Keys.CONTACT_SHEET_URL]?.takeIf { it.isNotBlank() }
                 ?: DEFAULT_CONTACT_SHEET_URL,
             walletLockEnabled = prefs[Keys.WALLET_LOCK_ENABLED] ?: false,
@@ -247,6 +250,10 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun setTxNotificationSoundEnabled(enabled: Boolean) {
         context.xemDataStore.edit { it[Keys.TX_NOTIFICATION_SOUND] = enabled }
+    }
+
+    suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        context.xemDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
     }
 
     suspend fun setContactSheetUrl(url: String) {

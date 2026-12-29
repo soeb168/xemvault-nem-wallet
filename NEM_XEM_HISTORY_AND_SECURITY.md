@@ -76,13 +76,13 @@ Sebelum dirilis, kode sumber XemVault telah ditinjau dan dilengkapi **unit test 
 
 ---
 
-## 5. Rilis Baru Di Atas Versi Sebelumnya: **XemVault v1.1.0**
+## 5. Rilis Terbaru Di Atas Versi Sebelumnya: **XemVault v1.2.0**
 
-Rilis **`v1.1.0`** (`versionCode = 2`) disusun sebagai pembaruan **di atas rilis sebelumnya (`v1.0.0`)** dengan peningkatan utama:
+Rilis **`v1.2.0`** (`versionCode = 3`) disusun sebagai pembaruan **di atas rilis `v1.1.0` dan `v1.0.0`** dengan peningkatan utama:
 
-- **Penguatan Keamanan Menyeluruh** (checksum Base32, validasi payload/overflow, proteksi URL ketat, *anti-brute-force* Wallet Lock, pembersihan memori rahasia, dan pembaruan `.gitignore`).
-- **Notifikasi Transaksi Koin Masuk & Kirim** lengkap dengan suara, getar, logo NEM berwarna di dalam notifikasi, siluet logo putih di status bar, sakelar pengaturan, dan tombol tes notifikasi.
-- **Logo Shortcut Aplikasi Baru** menggunakan logo NEM tiga kelopak berwarna di latar putih bersih.
-- **Bantuan Whitelist IP Trading (Poloniex & Gate.io)** berupa kotak alamat IP publik otomatis dengan tombol **Salin IP** dan **Refresh** langsung di menu Trading dan form API Key.
-- **Tentang NEM (XEM) & Hubungi Kami** terintegrasi di menu Pengaturan, bahasa default otomatis mengikuti bahasa perangkat, serta **Audit Keamanan** yang muncul otomatis saat membuka/berpindah wallet.
-- **GitHub Actions CI/CD:** Workflow otomatis kini menjalankan unit test terlebih dahulu tanpa `continue-on-error` dan menerbitkan **`XemVault-v1.1.0.apk`** sebagai rilis terbaru (`make_latest: true`).
+- **Pemeriksa Update Otomatis Aman (GitHub Releases HTTPS):** Tersedia tombol **Cek Update Sekarang**, sakelar **Cek Update Otomatis**, tombol **Unduh Update**, serta panduan update di HP dengan validasi allowlist domain resmi GitHub.
+- **Kotak IP API Trading Ringkas:** Bar alamat IP publik di menu Trading dibuat lebih kecil, hemat ruang, dan tetap menyediakan tombol **Salin** serta **Refresh**.
+- **Hubungi Kami Lebih Bersih:** Link Google Sheet dan panduan konfigurasi internal disembunyikan dari tampilan pengguna akhir.
+- **Logo Shortcut Baru:** Logo NEM berukuran kecil di dalam kotak putih berbingkai biru-sian terang (dengan siluet 3 kelopak untuk ikon bertema).
+- **Seluruh Penguatan v1.1.0 Tetap Terjaga:** Validasi checksum Base32 Keccak-256, pemeriksaan payload/overflow, proteksi URL ketat, anti-brute-force Wallet Lock, pembersihan memori rahasia, notifikasi koin masuk & kirim bersuara dengan logo NEM, dan `.gitignore` ketat.
+- **GitHub Actions CI/CD:** Menjalankan seluruh unit test wajib sebelum menerbitkan **`XemVault-v1.2.0.apk`** sebagai rilis terbaru (`make_latest: true`).

@@ -13,6 +13,9 @@ import com.example.core.data.VaultPreferences
 import com.example.core.data.WalletAccountEntity
 import com.example.core.data.PostQuantumBackupBundle
 import com.example.core.data.XemRepository
+import com.example.BuildConfig
+import com.example.core.network.AppUpdateCheckResult
+import com.example.core.network.AppUpdateChecker
 import com.example.core.network.ContactSheetClient
 import com.example.core.network.ContactSubmitResult
 import com.example.core.network.MarketPriceClient
@@ -75,6 +78,9 @@ data class XemUiState(
     val market: MarketState = MarketState(),
     val auditReport: SecurityAuditReport? = null,
     val isAuditing: Boolean = false,
+    val isCheckingUpdate: Boolean = false,
+    val updateInfo: AppUpdateCheckResult? = null,
+    val updateError: String? = null,
 ) {
     val networkNodes: List<NodeEntity>
         get() = nodes.filter { it.network == preferences.selectedNetwork }
@@ -102,6 +108,7 @@ class XemViewModel(
     private val repository: XemRepository,
     private val marketPriceClient: MarketPriceClient = MarketPriceClient(),
     private val contactSheetClient: ContactSheetClient = ContactSheetClient(),
+    private val appUpdateChecker: AppUpdateChecker = AppUpdateChecker(),
 ) : ViewModel() {
 
     private val syncStateFlow = MutableStateFlow<SyncState>(SyncState.Idle)
@@ -109,6 +116,12 @@ class XemViewModel(
     private val marketStateFlow = MutableStateFlow(MarketState())
     private val auditReportFlow = MutableStateFlow<SecurityAuditReport?>(null)
     private val isAuditingFlow = MutableStateFlow(false)
+    private data class UpdateBundle(
+        val isChecking: Boolean = false,
+        val info: AppUpdateCheckResult? = null,
+        val error: String? = null,
+    )
+    private val updateBundleFlow = MutableStateFlow(UpdateBundle())
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -174,7 +187,12 @@ class XemViewModel(
         ExtrasBundle(isBroadcasting, market, auditReport, isAuditing, contacts)
     }
 
-    val uiState: StateFlow<XemUiState> = combine(coreBundleFlow, activityBundleFlow, extrasFlow) { core, act, extras ->
+    val uiState: StateFlow<XemUiState> = combine(
+        coreBundleFlow,
+        activityBundleFlow,
+        extrasFlow,
+        updateBundleFlow,
+    ) { core, act, extras, upd ->
         XemUiState(
             preferences = core.prefs,
             nodes = core.nodes,
@@ -202,6 +220,9 @@ class XemViewModel(
             },
             auditReport = extras.auditReport,
             isAuditing = extras.isAuditing,
+            isCheckingUpdate = upd.isChecking,
+            updateInfo = upd.info,
+            updateError = upd.error,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1057,14 +1078,55 @@ class XemViewModel(
         }
     }
 
+    fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoCheckUpdatesEnabled(enabled)
+            _messages.emit(
+                if (enabled) "Cek update otomatis diaktifkan" else "Cek update otomatis dimatikan"
+            )
+        }
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        if (updateBundleFlow.value.isChecking) return
+        viewModelScope.launch {
+            updateBundleFlow.value = updateBundleFlow.value.copy(isChecking = true, error = null)
+            appUpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME).fold(
+                onSuccess = { info ->
+                    updateBundleFlow.value = UpdateBundle(
+                        isChecking = false,
+                        info = info,
+                        error = null,
+                    )
+                    if (info.hasUpdate) {
+                        _messages.emit("Update baru tersedia: v${info.latestVersion}! Buka Pengaturan untuk mengunduh.")
+                    } else if (!silent) {
+                        _messages.emit("Aplikasi sudah versi terbaru (v${info.currentVersion}).")
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Gagal memeriksa pembaruan dari GitHub."
+                    updateBundleFlow.value = updateBundleFlow.value.copy(
+                        isChecking = false,
+                        error = if (silent) null else msg,
+                    )
+                    if (!silent) {
+                        _messages.emit(msg)
+                    }
+                },
+            )
+        }
+    }
+
     class Factory(
         private val repository: XemRepository,
         private val marketPriceClient: MarketPriceClient = MarketPriceClient(),
         private val contactSheetClient: ContactSheetClient = ContactSheetClient(),
+        private val appUpdateChecker: AppUpdateChecker = AppUpdateChecker(),
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return XemViewModel(repository, marketPriceClient, contactSheetClient) as T
+            return XemViewModel(repository, marketPriceClient, contactSheetClient, appUpdateChecker) as T
         }
     }
 }

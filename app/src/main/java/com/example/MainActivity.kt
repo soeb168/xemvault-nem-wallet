@@ -33,6 +33,7 @@ class MainActivity : FragmentActivity() {
                     repository = appContainer.repository,
                     marketPriceClient = appContainer.marketPriceClient,
                     contactSheetClient = appContainer.contactSheetClient,
+                    appUpdateChecker = appContainer.appUpdateChecker,
                 )
             )
             val ecoViewModel: NemEcosystemViewModel = viewModel(

@@ -18,6 +18,7 @@
 - **NEM Ecosystem & Harvesting Payout Monitor** — Track delegated harvesting rewards and explore NEM ecosystem tools (namespaces, mosaics, and more).
 - **Light, Dark & System Themes** — Crisp Material 3 adaptive styling across phones, foldables, and tablets.
 - **Transaction Alerts with Sound & Custom Logo** — Receive heads-up notifications with sound, vibration, and the NEM logo for incoming and outgoing XEM transfers (with sound toggle and test button in Settings).
+- **Safe GitHub Releases Auto-Update Checker** — Automatically checks for newer releases on GitHub over HTTPS (strict allowlist) and provides a one-tap **Unduh Update** button plus update guide in Settings.
 - **Deep Security Audit** — Built-in security diagnostics covering keystore protection, cryptography, BIP-39 validation, and TLS transport checks, auto-shown on wallet open/switch.
 - **0% Mandatory App Service Fee** — Transfers carry only the standard NEM blockchain network fee.
 
@@ -43,12 +44,13 @@ Both **Poloniex** and **Gate.io** strongly recommend (or require) binding API ke
 
 ---
 
-## Download APK (Latest: v1.1.0)
+## Download APK (Latest: v1.2.0)
 
-Automated builds are produced via **GitHub Actions** (`.github/workflows/build-apk.yml`), running all unit tests before publishing above the previous `v1.0.0` release:
+Automated builds are produced via **GitHub Actions** (`.github/workflows/build-apk.yml`), running all unit tests before publishing above previous `v1.1.0` and `v1.0.0` releases:
 
-1. Open the **Releases** section on this repository to download **`XemVault-v1.1.0.apk`**.
+1. Open the **Releases** section on this repository to download **`XemVault-v1.2.0.apk`**.
 2. Alternatively, open the **Actions** tab → latest green **Build Android APK** run → **Artifacts** → **`XemVault-debug-apk`**.
+3. On your phone, enable **Cek Update Otomatis** in **Settings → Update Aplikasi** to be notified whenever a newer release is published on GitHub.
 
 ---
 

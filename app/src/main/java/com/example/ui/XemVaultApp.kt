@@ -161,6 +161,18 @@ fun XemVaultApp(
         }
     }
 
+    var checkedUpdateOnce by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(uiState.preferences.autoCheckUpdatesEnabled, isUnlocked, uiState.preferences.walletLockEnabled) {
+        if (
+            uiState.preferences.autoCheckUpdatesEnabled &&
+            (!uiState.preferences.walletLockEnabled || isUnlocked) &&
+            !checkedUpdateOnce
+        ) {
+            checkedUpdateOnce = true
+            viewModel.checkForAppUpdate(silent = true)
+        }
+    }
+
     // Auto-show Security Audit on initial wallet open when unlocked (or lock disabled)
     LaunchedEffect(uiState.preferences.walletLockEnabled, isUnlocked) {
         if ((!uiState.preferences.walletLockEnabled || isUnlocked) && !initialAutoAuditShown) {
@@ -370,6 +382,8 @@ fun XemVaultApp(
                                     viewModel.sendTestNotification()
                                 }
                             },
+                            onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdatesEnabled,
+                            onCheckForUpdate = { viewModel.checkForAppUpdate(silent = false) },
                             onSelectNetwork = viewModel::selectNetwork,
                             onSavePasswordLock = { password, bio, onDone ->
                                 viewModel.enablePasswordLock(password, bio) { ok, msg ->
