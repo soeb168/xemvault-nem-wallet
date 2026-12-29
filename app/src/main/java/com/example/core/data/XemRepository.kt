@@ -7,16 +7,26 @@ import com.example.core.network.NisAnnounceResponse
 import com.example.core.network.NisErrorMapper
 import com.example.core.network.NisRejectionException
 import com.example.core.network.NisTransactionMetaPair
+import com.example.core.notifications.XemNotificationHelper
 import com.example.core.security.KeystoreVault
 import com.example.core.security.NemAddressValidator
 import com.example.core.security.NemCryptoEngine
 import com.example.core.security.NemNetwork
+import com.example.core.security.QuantumVaultEngine
 import com.example.core.security.SignedNemTransaction
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+
+data class PostQuantumBackupBundle(
+    val address: String,
+    val label: String,
+    val privateKeyHex: String,
+    val pqFingerprint: String,
+    val sealedEnvelope: String,
+)
 
 data class SyncSummary(
     val syncedNodeUrl: String,
@@ -42,8 +52,10 @@ class XemRepository(
     private val nisClient: NemNisClient,
     private val keystoreVault: KeystoreVault,
     private val nemScanFetcher: NemScanNodeFetcher = NemScanNodeFetcher(),
+    private val notificationHelper: XemNotificationHelper? = null,
 ) {
     private val nodeDao = db.nodeDao()
+    private val recentlyNotifiedTxHashes = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val walletDao = db.walletDao()
     private val txDao = db.transactionDao()
     private val harvestDao = db.harvestDao()
@@ -231,7 +243,35 @@ class XemRepository(
 
                 txRes.onSuccess { pairs ->
                     val mapped = pairs.mapNotNull { mapTransaction(address, it) }
-                    if (mapped.isNotEmpty()) txDao.upsertAll(mapped)
+                    if (mapped.isNotEmpty()) {
+                        val existingHashes = txDao.getHashesForWallet(address).toHashSet()
+                        val hadExistingHistory = existingHashes.isNotEmpty() || existing.lastSyncedMs > 0L
+                        txDao.upsertAll(mapped)
+                        if (hadExistingHistory && currentPrefs.txNotificationsEnabled && notificationHelper != null) {
+                            val newTxs = mapped
+                                .filter { it.txHash !in existingHashes && recentlyNotifiedTxHashes.add(it.txHash) }
+                                .sortedByDescending { it.nemTimestamp }
+                                .take(3)
+                            newTxs.forEach { tx ->
+                                when (tx.direction) {
+                                    "IN" -> notificationHelper.notifyIncomingXem(
+                                        amountMicro = tx.amountMicro,
+                                        senderAddress = tx.senderAddress.ifBlank { tx.counterparty },
+                                        txHash = tx.txHash,
+                                        message = tx.message,
+                                        soundEnabled = currentPrefs.txNotificationSoundEnabled,
+                                    )
+                                    "OUT" -> notificationHelper.notifyOutgoingXem(
+                                        amountMicro = tx.amountMicro,
+                                        recipientAddress = tx.recipientAddress.ifBlank { tx.counterparty },
+                                        txHash = tx.txHash,
+                                        message = tx.message,
+                                        soundEnabled = currentPrefs.txNotificationSoundEnabled,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 harvestRes.onSuccess { harvests ->
@@ -680,6 +720,18 @@ class XemRepository(
             val res = announceWithFailover(summary.network.name, cleanData, cleanSig)
             res.onSuccess { announce ->
                 if (announce.code == 1) {
+                    val txHash = announce.transactionHash?.data.orEmpty()
+                    if (txHash.isNotBlank()) recentlyNotifiedTxHashes.add(txHash)
+                    val currentPrefs = prefs.preferences.first()
+                    if (currentPrefs.txNotificationsEnabled && notificationHelper != null) {
+                        notificationHelper.notifyOutgoingXem(
+                            amountMicro = summary.amountMicro,
+                            recipientAddress = summary.recipientAddress,
+                            txHash = txHash.ifBlank { cleanSig.take(16) },
+                            message = summary.plainMessage,
+                            soundEnabled = currentPrefs.txNotificationSoundEnabled,
+                        )
+                    }
                     walletDao.getAll().firstOrNull { it.isActive }?.let { wallet ->
                         runCatching { syncWalletWithFailover(wallet.address) }
                     }
@@ -687,7 +739,20 @@ class XemRepository(
             }
             return res
         }
-        // Fallback for non-transfer transaction types (e.g., multisig/importance/mosaic)
+        // Inspect transaction type so a tampered Transfer (0x0101) can never bypass local verification
+        val txBytes = runCatching { NemCryptoEngine.hexToBytes(cleanData) }.getOrNull()
+            ?: return Result.failure(IllegalArgumentException("Data transaksi tidak dapat dibaca."))
+        if (txBytes.size >= 4) {
+            val txType = java.nio.ByteBuffer.wrap(txBytes, 0, 4)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+            if (txType == 0x0101) {
+                return Result.failure(
+                    parsed.exceptionOrNull()
+                        ?: IllegalArgumentException("Payload transaksi Transfer tidak valid dan ditolak sebelum disiarkan.")
+                )
+            }
+        }
+        // Fallback only for non-transfer transaction types (e.g., multisig/importance/mosaic)
         val activeNetwork = prefs.preferences.first().selectedNetwork
         return announceWithFailover(activeNetwork, cleanData, cleanSig)
     }
@@ -708,9 +773,11 @@ class XemRepository(
         val network = NemNetwork.entries.firstOrNull { it.name == wallet.network }
             ?: NemNetwork.MAINNET
         val cleanRecipient = NemAddressValidator.normalizeAddress(recipientAddress)
-        if (!NemAddressValidator.isValidAddress(cleanRecipient, network)) {
+        if (!NemAddressValidator.isValidAddress(cleanRecipient, network) ||
+            !NemCryptoEngine.isValidAddressChecksum(cleanRecipient)
+        ) {
             return Result.failure(
-                IllegalArgumentException("Alamat tujuan ${network.label} tidak valid (40 karakter Base32).")
+                IllegalArgumentException("Alamat tujuan ${network.label} tidak valid atau checksum tidak cocok.")
             )
         }
         if (amountMicro <= 0L) {
@@ -769,15 +836,20 @@ class XemRepository(
         val network = NemNetwork.entries.firstOrNull { it.name == wallet.network }
             ?: NemNetwork.MAINNET
         val cleanRecipient = NemAddressValidator.normalizeAddress(recipientAddress)
-        if (!NemAddressValidator.isValidAddress(cleanRecipient, network)) {
+        if (!NemAddressValidator.isValidAddress(cleanRecipient, network) ||
+            !NemCryptoEngine.isValidAddressChecksum(cleanRecipient)
+        ) {
             return Result.failure(
-                IllegalArgumentException("Alamat tujuan ${network.label} tidak valid (40 karakter Base32).")
+                IllegalArgumentException("Alamat tujuan ${network.label} tidak valid atau checksum tidak cocok.")
             )
         }
         if (amountMicro <= 0L) {
             return Result.failure(IllegalArgumentException("Jumlah XEM harus lebih dari 0."))
         }
         val feeMicro = NemAddressValidator.calculateNis1FeeMicro(amountMicro, plainMessage)
+        if (amountMicro > Long.MAX_VALUE - feeMicro) {
+            return Result.failure(IllegalArgumentException("Jumlah transaksi melebihi batas aman."))
+        }
         val totalDebit = amountMicro + feeMicro
         if (wallet.balanceMicro < totalDebit) {
             val need = NemAddressValidator.formatMicroXem(totalDebit, 6, true)
@@ -822,12 +894,38 @@ class XemRepository(
         val announceRes = announceWithFailover(network.name, signed.dataHex, signed.signatureHex)
         return announceRes.map { res ->
             if (res.code == 1) {
+                val txHash = res.transactionHash?.data.orEmpty()
+                if (txHash.isNotBlank()) recentlyNotifiedTxHashes.add(txHash)
+                val currentPrefs = prefs.preferences.first()
+                if (currentPrefs.txNotificationsEnabled && notificationHelper != null) {
+                    notificationHelper.notifyOutgoingXem(
+                        amountMicro = amountMicro,
+                        recipientAddress = cleanRecipient,
+                        txHash = txHash.ifBlank { signed.signatureHex.take(16) },
+                        message = plainMessage,
+                        soundEnabled = currentPrefs.txNotificationSoundEnabled,
+                    )
+                }
                 runCatching { syncWalletWithFailover(wallet.address) }
                 res
             } else {
                 res.copy(message = NisErrorMapper.formatRejection(res.message, res.code))
             }
         }
+    }
+
+    suspend fun setTxNotificationsEnabled(enabled: Boolean) {
+        prefs.setTxNotificationsEnabled(enabled)
+        if (enabled) notificationHelper?.ensureChannels()
+    }
+
+    suspend fun setTxNotificationSoundEnabled(enabled: Boolean) {
+        prefs.setTxNotificationSoundEnabled(enabled)
+    }
+
+    suspend fun sendTestNotification(): Boolean {
+        val currentPrefs = prefs.preferences.first()
+        return notificationHelper?.notifyTest(soundEnabled = currentPrefs.txNotificationSoundEnabled) ?: false
     }
 
     suspend fun addPayoutRule(
@@ -1063,6 +1161,8 @@ class XemRepository(
 
     suspend fun setScreenShieldEnabled(enabled: Boolean) = prefs.setScreenShieldEnabled(enabled)
 
+    suspend fun setContactSheetUrl(url: String) = prefs.setContactSheetUrl(url)
+
     suspend fun setThemeMode(mode: String) = prefs.setThemeMode(mode)
 
     suspend fun savePasswordLock(hash: String, salt: String, biometricEnabled: Boolean) =
@@ -1085,6 +1185,62 @@ class XemRepository(
         fxRatesJson: String,
         syncedAtMs: Long,
     ) = prefs.updateCachedMarketPrices(xemUsdPrice, change24h, fxRatesJson, syncedAtMs)
+
+    /**
+     * Generates a real FIPS 203 ML-KEM-1024 + FIPS 204 ML-DSA-65 sealed backup envelope
+     * for an existing wallet so the user can upgrade imported/legacy wallets to PQ protection.
+     */
+    suspend fun preparePostQuantumBackup(address: String): Result<PostQuantumBackupBundle> = runCatching {
+        val wallet = walletDao.getByAddress(address)
+            ?: throw IllegalArgumentException("Wallet tidak ditemukan.")
+        val enc = wallet.encryptedPrivateKey
+        if (!wallet.hasEncryptedKey || enc.isNullOrBlank()) {
+            throw IllegalStateException("Wallet ini mode pantau (watch-only) dan tidak menyimpan kunci privat.")
+        }
+        val privHex = keystoreVault.decrypt(enc).getOrThrow()
+        val network = NemNetwork.entries.firstOrNull { it.name == wallet.network } ?: NemNetwork.MAINNET
+        val derived = NemCryptoEngine.deriveFromPrivateKeyHex(privHex, network).getOrThrow()
+        if (!derived.address.equals(wallet.address, ignoreCase = true)) {
+            throw IllegalStateException("Kunci privat di Keystore tidak cocok dengan alamat wallet ini.")
+        }
+        val payload = "xemvault-pq-backup|${wallet.network}|${wallet.address}|$privHex"
+        val (pqFingerprint, envelope) = QuantumVaultEngine.sealWithFreshHybridBundle(payload)
+        PostQuantumBackupBundle(
+            address = wallet.address,
+            label = wallet.label,
+            privateKeyHex = privHex,
+            pqFingerprint = pqFingerprint,
+            sealedEnvelope = envelope.serialize(),
+        )
+    }
+
+    suspend fun confirmPostQuantumBackup(address: String, pqFingerprint: String): Result<Unit> = runCatching {
+        val wallet = walletDao.getByAddress(address)
+            ?: throw IllegalArgumentException("Wallet tidak ditemukan.")
+        walletDao.upsert(
+            wallet.copy(
+                pqProtected = true,
+                hasMnemonicBackup = true,
+                pqFingerprint = pqFingerprint.ifBlank { wallet.pqFingerprint },
+            )
+        )
+    }
+
+    /**
+     * Removes the locally encrypted private key from a wallet so it becomes Watch-Only,
+     * preserving balance & transaction history monitoring while eliminating local exposure
+     * for addresses whose public key is already revealed on-chain.
+     */
+    suspend fun convertWalletToWatchOnly(address: String): Result<Unit> = runCatching {
+        val wallet = walletDao.getByAddress(address)
+            ?: throw IllegalArgumentException("Wallet tidak ditemukan.")
+        walletDao.upsert(
+            wallet.copy(
+                hasEncryptedKey = false,
+                encryptedPrivateKey = null,
+            )
+        )
+    }
 
     suspend fun runDeepSecurityAudit(): com.example.core.security.SecurityAuditReport {
         val currentPrefs = prefs.preferences.first()

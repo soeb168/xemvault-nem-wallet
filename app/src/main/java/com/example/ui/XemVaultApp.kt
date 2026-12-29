@@ -1,8 +1,14 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -107,6 +113,9 @@ fun XemVaultApp(
     var subScreen by remember { mutableStateOf(VaultSubScreen.NONE) }
     var transferInitialTab by remember { mutableIntStateOf(0) }
     var isUnlocked by rememberSaveable { mutableStateOf(false) }
+    var auditIsAutoGate by rememberSaveable { mutableStateOf(false) }
+    var pendingAutoAuditOnResume by rememberSaveable { mutableStateOf(false) }
+    var initialAutoAuditShown by rememberSaveable { mutableStateOf(false) }
 
     val langMeta = remember(uiState.preferences.languageCode) {
         WorldCatalog.findLanguage(uiState.preferences.languageCode)
@@ -115,15 +124,79 @@ fun XemVaultApp(
         LocalizedStrings.forLanguage(uiState.preferences.languageCode)
     }
     val layoutDir = if (langMeta.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    var requestedNotifPermOnce by rememberSaveable { mutableStateOf(false) }
 
-    // Auto-lock app when moved to background if enabled
-    DisposableEffect(lifecycleOwner, uiState.preferences.walletLockEnabled, uiState.preferences.autoLockOnBackground) {
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            viewModel.emitMessage("Izin notifikasi ditolak. Aktifkan di Pengaturan HP untuk menerima notifikasi suara.")
+        }
+    }
+
+    val testNotifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.sendTestNotification()
+        } else {
+            viewModel.emitMessage("Izin notifikasi diperlukan untuk menampilkan tes notifikasi.")
+        }
+    }
+
+    LaunchedEffect(uiState.preferences.txNotificationsEnabled) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            uiState.preferences.txNotificationsEnabled &&
+            !requestedNotifPermOnce
+        ) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                requestedNotifPermOnce = true
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // Auto-show Security Audit on initial wallet open when unlocked (or lock disabled)
+    LaunchedEffect(uiState.preferences.walletLockEnabled, isUnlocked) {
+        if ((!uiState.preferences.walletLockEnabled || isUnlocked) && !initialAutoAuditShown) {
+            initialAutoAuditShown = true
+            auditIsAutoGate = true
+            subScreen = VaultSubScreen.SECURITY_AUDIT
+            viewModel.runDeepSecurityAudit(silent = true)
+        }
+    }
+
+    // Auto-lock & flag Security Audit when app returns from background
+    DisposableEffect(
+        lifecycleOwner,
+        uiState.preferences.walletLockEnabled,
+        uiState.preferences.autoLockOnBackground,
+        isUnlocked,
+    ) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP &&
-                uiState.preferences.walletLockEnabled &&
-                uiState.preferences.autoLockOnBackground
-            ) {
-                isUnlocked = false
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    pendingAutoAuditOnResume = true
+                    if (uiState.preferences.walletLockEnabled && uiState.preferences.autoLockOnBackground) {
+                        isUnlocked = false
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (pendingAutoAuditOnResume) {
+                        pendingAutoAuditOnResume = false
+                        if (!uiState.preferences.walletLockEnabled || isUnlocked) {
+                            auditIsAutoGate = true
+                            subScreen = VaultSubScreen.SECURITY_AUDIT
+                            viewModel.runDeepSecurityAudit(silent = true)
+                        }
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -153,7 +226,14 @@ fun XemVaultApp(
         if (uiState.preferences.walletLockEnabled && !isUnlocked) {
             WalletLockGateScreen(
                 prefs = uiState.preferences,
-                onUnlocked = { isUnlocked = true },
+                onUnlocked = {
+                    isUnlocked = true
+                    pendingAutoAuditOnResume = false
+                    initialAutoAuditShown = true
+                    auditIsAutoGate = true
+                    subScreen = VaultSubScreen.SECURITY_AUDIT
+                    viewModel.runDeepSecurityAudit(silent = true)
+                },
             )
             return@CompositionLocalProvider
         }
@@ -244,7 +324,11 @@ fun XemVaultApp(
                         VaultSubScreen.WALLETS -> WalletsScreen(
                             uiState = uiState,
                             onBack = { subScreen = VaultSubScreen.NONE },
-                            onSwitchWallet = viewModel::switchWallet,
+                            onSwitchWallet = { address ->
+                                viewModel.switchWallet(address)
+                                auditIsAutoGate = true
+                                subScreen = VaultSubScreen.SECURITY_AUDIT
+                            },
                             onRenameWallet = viewModel::renameWallet,
                             onDeleteWallet = viewModel::deleteWallet,
                             onAddWalletWithSecurity = viewModel::addWalletWithSecurity,
@@ -258,6 +342,34 @@ fun XemVaultApp(
                             onSelectCurrency = viewModel::setFiatCurrency,
                             onSelectThemeMode = viewModel::setThemeMode,
                             onToggleScreenShield = viewModel::setScreenShield,
+                            onToggleTxNotifications = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!granted) {
+                                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }
+                                viewModel.setTxNotificationsEnabled(enabled)
+                            },
+                            onToggleTxNotificationSound = viewModel::setTxNotificationSoundEnabled,
+                            onSendTestNotification = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        viewModel.sendTestNotification()
+                                    } else {
+                                        testNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                } else {
+                                    viewModel.sendTestNotification()
+                                }
+                            },
                             onSelectNetwork = viewModel::selectNetwork,
                             onSavePasswordLock = { password, bio, onDone ->
                                 viewModel.enablePasswordLock(password, bio) { ok, msg ->
@@ -285,16 +397,30 @@ fun XemVaultApp(
                             onLockNow = { isUnlocked = false },
                             onSaveContact = viewModel::saveContact,
                             onDeleteContact = viewModel::deleteContact,
-                            onOpenSecurityAudit = { subScreen = VaultSubScreen.SECURITY_AUDIT },
+                            onOpenSecurityAudit = {
+                                auditIsAutoGate = false
+                                subScreen = VaultSubScreen.SECURITY_AUDIT
+                            },
                             onOpenPayout = { subScreen = VaultSubScreen.PAYOUT },
                             onOpenWalletsMenu = { subScreen = VaultSubScreen.WALLETS },
+                            onSaveContactSheetUrl = viewModel::saveContactSheetUrl,
+                            onSubmitContactMessage = viewModel::submitContactMessage,
                             onNotify = viewModel::emitMessage,
                         )
 
                         VaultSubScreen.SECURITY_AUDIT -> SecurityAuditScreen(
                             uiState = uiState,
-                            onBack = { subScreen = VaultSubScreen.NONE },
-                            onRunAudit = viewModel::runDeepSecurityAudit,
+                            isAutoGate = auditIsAutoGate,
+                            onBack = {
+                                auditIsAutoGate = false
+                                subScreen = VaultSubScreen.NONE
+                            },
+                            onRunAudit = { viewModel.runDeepSecurityAudit(silent = false) },
+                            onPreparePqBackup = viewModel::preparePostQuantumBackup,
+                            onConfirmPqBackup = viewModel::confirmPostQuantumBackup,
+                            onConvertToWatchOnly = viewModel::convertWalletToWatchOnly,
+                            onAddWalletWithSecurity = viewModel::addWalletWithSecurity,
+                            onNotify = viewModel::emitMessage,
                         )
 
                         VaultSubScreen.PAYOUT -> {
@@ -321,12 +447,19 @@ fun XemVaultApp(
                                 },
                                 onNavigateToPayout = { subScreen = VaultSubScreen.PAYOUT },
                                 onNavigateToSettings = { subScreen = VaultSubScreen.SETTINGS },
-                                onNavigateToSecurityAudit = { subScreen = VaultSubScreen.SECURITY_AUDIT },
+                                onNavigateToSecurityAudit = {
+                                    auditIsAutoGate = false
+                                    subScreen = VaultSubScreen.SECURITY_AUDIT
+                                },
                                 onRefreshSync = { viewModel.scanNodesAndSync(silent = false) },
                                 onRefreshPrices = { viewModel.refreshMarketPrices(silent = false) },
                                 onSelectCurrency = viewModel::setFiatCurrency,
                                 onAddWalletWithSecurity = viewModel::addWalletWithSecurity,
-                                onSwitchWallet = viewModel::switchWallet,
+                                onSwitchWallet = { address ->
+                                    viewModel.switchWallet(address)
+                                    auditIsAutoGate = true
+                                    subScreen = VaultSubScreen.SECURITY_AUDIT
+                                },
                                 onRenameWallet = viewModel::renameWallet,
                                 onDeleteWallet = viewModel::deleteWallet,
                                 onOpenWalletsMenu = { subScreen = VaultSubScreen.WALLETS },
@@ -353,6 +486,7 @@ fun XemVaultApp(
                                 onSelectSymbol = tradingViewModel::selectSymbol,
                                 onRefreshMarket = tradingViewModel::refreshMarket,
                                 onRefreshAccount = tradingViewModel::refreshAccountIfConnected,
+                                onRefreshPublicIp = tradingViewModel::refreshPublicIp,
                                 onSaveApiCredentials = tradingViewModel::saveApiCredentials,
                                 onClearApiCredentials = tradingViewModel::clearApiCredentials,
                                 onSubmitOrder = tradingViewModel::submitOrder,

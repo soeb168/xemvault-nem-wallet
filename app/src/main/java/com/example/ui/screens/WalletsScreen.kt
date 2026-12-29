@@ -387,6 +387,13 @@ private fun WalletManageCard(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.primary,
                 )
+                if (wallet.hasEncryptedKey && (!wallet.pqProtected || !wallet.hasMnemonicBackup)) {
+                    InfoTag(
+                        text = "Perlu Backup PQ",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
                 if (wallet.isActive) {
                     InfoTag(
                         text = "AKTIF",

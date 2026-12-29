@@ -32,6 +32,7 @@ class MainActivity : FragmentActivity() {
                 factory = XemViewModel.Factory(
                     repository = appContainer.repository,
                     marketPriceClient = appContainer.marketPriceClient,
+                    contactSheetClient = appContainer.contactSheetClient,
                 )
             )
             val ecoViewModel: NemEcosystemViewModel = viewModel(

@@ -69,6 +69,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE walletAddress = :address ORDER BY nemTimestamp DESC LIMIT 50")
     fun observeForWallet(address: String): Flow<List<TransactionEntity>>
 
+    @Query("SELECT txHash FROM transactions WHERE walletAddress = :address")
+    suspend fun getHashesForWallet(address: String): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<TransactionEntity>)
 

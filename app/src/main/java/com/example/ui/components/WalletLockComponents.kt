@@ -47,9 +47,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +72,10 @@ import androidx.fragment.app.FragmentActivity
 import com.example.core.data.VaultPreferences
 import com.example.core.security.WalletLockManager
 import com.example.ui.theme.StatusError
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.hypot
 
 fun Context.findFragmentActivity(): FragmentActivity? {
@@ -256,6 +263,40 @@ fun WalletLockGateScreen(
     var passwordInput by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var isVerifying by remember { mutableStateOf(false) }
+    var failedAttempts by remember { mutableIntStateOf(0) }
+    var lockoutUntilMs by remember { mutableLongStateOf(0L) }
+    var remainingLockSeconds by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(lockoutUntilMs) {
+        if (lockoutUntilMs <= 0L) {
+            remainingLockSeconds = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            val leftMs = lockoutUntilMs - System.currentTimeMillis()
+            if (leftMs <= 0L) {
+                remainingLockSeconds = 0
+                lockoutUntilMs = 0L
+                break
+            }
+            remainingLockSeconds = ((leftMs + 999L) / 1000L).toInt()
+            delay(500L)
+        }
+    }
+
+    fun registerFailure(baseMessage: String) {
+        val next = failedAttempts + 1
+        failedAttempts = next
+        if (next >= 5 && next % 5 == 0) {
+            val cooldownSec = (30L * (1L shl ((next / 5) - 1).coerceAtMost(3))).coerceAtMost(300L)
+            lockoutUntilMs = System.currentTimeMillis() + cooldownSec * 1000L
+            errorMsg = "$baseMessage Terlalu banyak percobaan salah. Tunggu $cooldownSec detik."
+        } else {
+            errorMsg = baseMessage
+        }
+    }
 
     // Automatically trigger biometric prompt when opening lock screen if enabled
     LaunchedEffect(showBioButton, bioAvailable) {
@@ -341,17 +382,25 @@ fun WalletLockGateScreen(
                 PatternLockPad(
                     errorState = errorMsg != null,
                     onPatternCompleted = { dots ->
+                        if (isVerifying || remainingLockSeconds > 0) return@PatternLockPad
+                        isVerifying = true
                         val encoded = WalletLockManager.encodePattern(dots)
-                        val ok = WalletLockManager.verifySecret(
-                            encoded,
-                            prefs.lockPatternHash,
-                            prefs.lockPatternSalt,
-                        )
-                        if (ok) {
-                            errorMsg = null
-                            onUnlocked()
-                        } else {
-                            errorMsg = "Pola salah. Coba lagi."
+                        scope.launch {
+                            val ok = withContext(Dispatchers.Default) {
+                                WalletLockManager.verifySecret(
+                                    encoded,
+                                    prefs.lockPatternHash,
+                                    prefs.lockPatternSalt,
+                                )
+                            }
+                            isVerifying = false
+                            if (ok) {
+                                failedAttempts = 0
+                                errorMsg = null
+                                onUnlocked()
+                            } else {
+                                registerFailure("Pola salah. Coba lagi.")
+                            }
                         }
                     },
                 )
@@ -373,24 +422,34 @@ fun WalletLockGateScreen(
                         }
                     },
                     singleLine = true,
+                    enabled = !isVerifying && remainingLockSeconds == 0,
                     modifier = Modifier.fillMaxWidth().testTag("lock_password_input"),
                 )
                 Button(
                     onClick = {
-                        val ok = WalletLockManager.verifySecret(
-                            passwordInput,
-                            prefs.lockPasswordHash,
-                            prefs.lockPasswordSalt,
-                        )
-                        if (ok) {
-                            passwordInput = ""
-                            errorMsg = null
-                            onUnlocked()
-                        } else {
-                            errorMsg = "Password tidak cocok."
+                        if (isVerifying || remainingLockSeconds > 0) return@Button
+                        val candidate = passwordInput
+                        isVerifying = true
+                        scope.launch {
+                            val ok = withContext(Dispatchers.Default) {
+                                WalletLockManager.verifySecret(
+                                    candidate,
+                                    prefs.lockPasswordHash,
+                                    prefs.lockPasswordSalt,
+                                )
+                            }
+                            isVerifying = false
+                            if (ok) {
+                                passwordInput = ""
+                                failedAttempts = 0
+                                errorMsg = null
+                                onUnlocked()
+                            } else {
+                                registerFailure("Password tidak cocok.")
+                            }
                         }
                     },
-                    enabled = passwordInput.isNotEmpty(),
+                    enabled = passwordInput.isNotEmpty() && !isVerifying && remainingLockSeconds == 0,
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 52.dp)
@@ -400,7 +459,13 @@ fun WalletLockGateScreen(
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                 ) {
-                    Text("Buka Kunci Wallet")
+                    Text(
+                        when {
+                            remainingLockSeconds > 0 -> "Terkunci (${remainingLockSeconds}d)"
+                            isVerifying -> "Memverifikasi…"
+                            else -> "Buka Kunci Wallet"
+                        }
+                    )
                 }
             }
 
@@ -449,7 +514,13 @@ fun LockSetupSheetContent(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
     val bioAvailable = remember(context) { isBiometricAvailable(context) }
+    val scope = rememberCoroutineScope()
+    var reAuthPassed by remember(prefs.walletLockEnabled) { mutableStateOf(!prefs.walletLockEnabled) }
+    var currentPassInput by remember { mutableStateOf("") }
+    var isVerifyingCurrent by remember { mutableStateOf(false) }
+
     var selectedTab by remember { mutableStateOf(if (prefs.walletLockType == "PATTERN") "PATTERN" else if (prefs.walletLockType == "BIOMETRIC") "BIOMETRIC" else "PASSWORD") }
     var enableBioFallback by remember(prefs.lockBiometricEnabled) { mutableStateOf(prefs.lockBiometricEnabled && bioAvailable) }
 
@@ -476,6 +547,110 @@ fun LockSetupSheetContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        if (!reAuthPassed) {
+            val hasPassword = prefs.lockPasswordHash.isNotBlank() && prefs.lockPasswordSalt.isNotBlank()
+            val hasPattern = prefs.lockPatternHash.isNotBlank() && prefs.lockPatternSalt.isNotBlank()
+            val allowBio = (prefs.lockBiometricEnabled || prefs.walletLockType == "BIOMETRIC") && activity != null && bioAvailable
+
+            Text(
+                text = "Verifikasi kunci aktif terlebih dahulu sebelum mengubah atau mematikan keamanan wallet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+
+            if (prefs.walletLockType == "PATTERN" && hasPattern) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    PatternLockPad(
+                        errorState = errorMsg != null,
+                        onPatternCompleted = { dots ->
+                            if (isVerifyingCurrent) return@PatternLockPad
+                            isVerifyingCurrent = true
+                            val encoded = WalletLockManager.encodePattern(dots)
+                            scope.launch {
+                                val ok = withContext(Dispatchers.Default) {
+                                    WalletLockManager.verifySecret(encoded, prefs.lockPatternHash, prefs.lockPatternSalt)
+                                }
+                                isVerifyingCurrent = false
+                                if (ok) {
+                                    errorMsg = null
+                                    reAuthPassed = true
+                                } else {
+                                    errorMsg = "Pola saat ini tidak cocok."
+                                }
+                            }
+                        },
+                    )
+                }
+            } else if (hasPassword) {
+                OutlinedTextField(
+                    value = currentPassInput,
+                    onValueChange = {
+                        currentPassInput = it
+                        errorMsg = null
+                    },
+                    label = { Text("Password Saat Ini") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    enabled = !isVerifyingCurrent,
+                    modifier = Modifier.fillMaxWidth().testTag("reauth_password_input"),
+                )
+                Button(
+                    onClick = {
+                        val candidate = currentPassInput
+                        isVerifyingCurrent = true
+                        scope.launch {
+                            val ok = withContext(Dispatchers.Default) {
+                                WalletLockManager.verifySecret(candidate, prefs.lockPasswordHash, prefs.lockPasswordSalt)
+                            }
+                            isVerifyingCurrent = false
+                            if (ok) {
+                                currentPassInput = ""
+                                errorMsg = null
+                                reAuthPassed = true
+                            } else {
+                                errorMsg = "Password saat ini salah."
+                            }
+                        }
+                    },
+                    enabled = currentPassInput.isNotEmpty() && !isVerifyingCurrent,
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("reauth_confirm_btn"),
+                ) {
+                    Text(if (isVerifyingCurrent) "Memverifikasi…" else "Verifikasi Password")
+                }
+            }
+
+            if (allowBio && activity != null) {
+                OutlinedButton(
+                    onClick = {
+                        errorMsg = null
+                        launchBiometricPrompt(
+                            activity = activity,
+                            title = "Verifikasi Perubahan Kunci",
+                            subtitle = "Konfirmasi identitas untuk mengubah pengaturan kunci wallet",
+                            onSuccess = { reAuthPassed = true },
+                            onError = { err -> errorMsg = err },
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Verifikasi dengan Sidik Jari")
+                }
+            }
+
+            if (errorMsg != null) {
+                Text(text = errorMsg.orEmpty(), style = MaterialTheme.typography.bodySmall, color = StatusError)
+            }
+            TextButton(
+                onClick = onClose,
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("Batal")
+            }
+            return@Column
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(

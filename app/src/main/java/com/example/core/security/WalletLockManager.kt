@@ -71,6 +71,11 @@ object WalletLockManager {
         return runCatching {
             val expectedHash = Base64.getDecoder().decode(expectedHashBase64)
             val salt = Base64.getDecoder().decode(saltBase64)
+            if (salt.size < SALT_BYTES || expectedHash.size < 32) {
+                expectedHash.fill(0)
+                salt.fill(0)
+                return false
+            }
             val candidateHash = pbkdf2(candidate, salt)
             val match = MessageDigest.isEqual(candidateHash, expectedHash)
             candidateHash.fill(0)

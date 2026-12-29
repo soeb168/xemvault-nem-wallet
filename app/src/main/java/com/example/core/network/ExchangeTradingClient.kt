@@ -76,6 +76,8 @@ class ExchangeTradingClient {
         .connectTimeout(6_000, TimeUnit.MILLISECONDS)
         .readTimeout(9_000, TimeUnit.MILLISECONDS)
         .writeTimeout(9_000, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val moshi = Moshi.Builder().build()
@@ -90,6 +92,37 @@ class ExchangeTradingClient {
     )
 
     companion object {
+        private val PUBLIC_IP_ENDPOINTS = listOf(
+            "https://api.ipify.org?format=json",
+            "https://api64.ipify.org?format=json",
+            "https://checkip.amazonaws.com",
+        )
+        private val IPV4_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+        private val IPV6_CHAR_REGEX = Regex("^[0-9a-fA-F:]{2,45}$")
+
+        fun parseAndValidatePublicIp(rawBody: String): String? {
+            val trimmed = rawBody.trim()
+            if (trimmed.isEmpty() || trimmed.length > 128) return null
+            val candidate = if (trimmed.startsWith("{")) {
+                Regex("\"ip\"\\s*:\\s*\"([^\"]{2,45})\"").find(trimmed)?.groupValues?.get(1)?.trim()
+            } else {
+                trimmed.lineSequence().firstOrNull()?.trim()
+            } ?: return null
+
+            val v4Match = IPV4_REGEX.matchEntire(candidate)
+            if (v4Match != null) {
+                val valid = v4Match.groupValues.drop(1).all { seg ->
+                    val n = seg.toIntOrNull()
+                    n != null && n in 0..255 && (seg == "0" || !seg.startsWith("0"))
+                }
+                return candidate.takeIf { valid }
+            }
+            if (candidate.contains(':') && IPV6_CHAR_REGEX.matches(candidate)) {
+                return candidate
+            }
+            return null
+        }
+
         fun signPoloniexV3(
             method: String,
             path: String,
@@ -464,6 +497,32 @@ class ExchangeTradingClient {
                 }
             }
         }
+    }
+
+    /**
+     * Fetches the device's current public outbound IP address (IPv4 preferred) over HTTPS
+     * so users can easily copy and whitelist it when creating Poloniex / Gate.io API keys.
+     */
+    suspend fun fetchPublicIp(): Result<String> = withContext(Dispatchers.IO) {
+        var lastError: Throwable? = null
+        for (endpoint in PUBLIC_IP_ENDPOINTS) {
+            try {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("Accept", "application/json, text/plain")
+                    .get()
+                    .build()
+                val body = executeRequest(req)
+                val parsed = parseAndValidatePublicIp(body)
+                if (parsed != null) {
+                    return@withContext Result.success(parsed)
+                }
+                lastError = IllegalStateException("Respons alamat IP tidak valid")
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        Result.failure(lastError ?: IllegalStateException("Gagal memuat alamat IP publik"))
     }
 
     private fun normalizePair(raw: String): String {

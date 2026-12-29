@@ -237,6 +237,9 @@ object NemCryptoEngine {
         require(NemAddressValidator.isValidAddress(cleanRecipient, network)) {
             "Alamat penerima tidak valid untuk jaringan ${network.label}"
         }
+        require(isValidAddressChecksum(cleanRecipient)) {
+            "Checksum alamat penerima tidak cocok — periksa kembali setiap huruf alamat tujuan"
+        }
         require(amountMicro > 0L) { "Jumlah XEM harus lebih dari 0" }
         val minFee = NemAddressValidator.calculateNis1FeeMicro(amountMicro, plainMessage)
         require(feeMicro >= minFee) { "Biaya jaringan kurang dari minimum NIS1 (${NemAddressValidator.formatMicroXem(minFee, 6, true)})" }
@@ -326,7 +329,9 @@ object NemCryptoEngine {
         System.arraycopy(pubBytes, 0, kInput, 32, 32)
         System.arraycopy(message, 0, kInput, 64, message.size)
         val kHash = keccak512(kInput)
+        kInput.fill(0)
         val k = BigInteger(1, kHash.reversedArray()).mod(L)
+        kHash.fill(0)
 
         val s = r.add(k.multiply(a)).mod(L)
         val sEncoded = bigIntToLittleEndian32(s)
@@ -334,6 +339,7 @@ object NemCryptoEngine {
         val sig = ByteArray(64)
         System.arraycopy(rEncoded, 0, sig, 0, 32)
         System.arraycopy(sEncoded, 0, sig, 32, 32)
+        sEncoded.fill(0)
         return sig
     }
 
@@ -391,6 +397,7 @@ object NemCryptoEngine {
             val signerBytes = ByteArray(32)
             buf.get(signerBytes)
             val feeMicro = buf.long
+            require(feeMicro >= 0L) { "Biaya transaksi tidak boleh negatif" }
             val deadline = buf.int.toLong() and 0xFFFFFFFFL
             val recipientLen = buf.int
             require(recipientLen == 40 && buf.remaining() >= 40) { "Alamat penerima tidak valid" }
@@ -398,6 +405,7 @@ object NemCryptoEngine {
             buf.get(recipientBytes)
             val recipientAddress = String(recipientBytes, Charsets.US_ASCII)
             val amountMicro = buf.long
+            require(amountMicro > 0L) { "Jumlah transaksi harus lebih dari 0" }
             val msgFieldLen = buf.int
             require(msgFieldLen >= 0 && buf.remaining() >= msgFieldLen) { "Panjang pesan tidak valid" }
             val plainMessage = if (msgFieldLen == 0) {
@@ -413,6 +421,7 @@ object NemCryptoEngine {
                 buf.get(payload)
                 if (msgType == 1) String(payload, Charsets.UTF_8) else "(pesan terenkripsi/hex)"
             }
+            require(!buf.hasRemaining()) { "Terdapat byte tambahan mencurigakan di akhir payload transaksi" }
             val sigValid = verifyNemSignature(signerBytes, txBytes, sigBytes)
             ParsedTransferSummary(
                 network = network,
@@ -497,6 +506,43 @@ object NemCryptoEngine {
             sb.append(BASE32_ALPHABET[index])
         }
         return sb.toString()
+    }
+
+    /**
+     * Verifies the 4-byte Keccak-256 checksum inside a 40-char Base32 NEM NIS1 address.
+     */
+    fun isValidAddressChecksum(rawAddress: String): Boolean {
+        val clean = NemAddressValidator.normalizeAddress(rawAddress)
+        if (!NemAddressValidator.isValidAddress(clean)) return false
+        val raw = decodeBase32(clean) ?: return false
+        if (raw.size != 25) return false
+        val expectedVersion = when (clean.first()) {
+            'N' -> MAINNET_VERSION
+            'T' -> TESTNET_VERSION
+            else -> return false
+        }
+        if (raw[0] != expectedVersion) return false
+        val versioned = raw.copyOfRange(0, 21)
+        val checksum = keccak256(versioned).copyOfRange(0, 4)
+        val actual = raw.copyOfRange(21, 25)
+        return checksum.contentEquals(actual)
+    }
+
+    private fun decodeBase32(encoded: String): ByteArray? {
+        var buffer = 0
+        var bitsLeft = 0
+        val out = ArrayList<Byte>((encoded.length * 5) / 8)
+        for (c in encoded) {
+            val idx = BASE32_ALPHABET.indexOf(c)
+            if (idx < 0) return null
+            buffer = (buffer shl 5) or idx
+            bitsLeft += 5
+            if (bitsLeft >= 8) {
+                out.add(((buffer shr (bitsLeft - 8)) and 0xFF).toByte())
+                bitsLeft -= 8
+            }
+        }
+        return out.toByteArray()
     }
 
     fun hexToBytes(hex: String): ByteArray {

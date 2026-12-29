@@ -14,19 +14,40 @@
 - **Complete On-Chain Activity & Contacts** — Tap any transaction to view full sender/recipient addresses, full **TXID / Hash**, signer public key, block height, timestamp, fee, and message. Save sender addresses directly into **Wallet Contacts** and pick or add contacts right inside the Send screen.
 - **Automatic Node Discovery (`nemscan.io`)** — Automatically discover and probe live HTTP/HTTPS NEM NIS1 nodes with parallel latency checks, TLS preference, and strict URL safety filtering.
 - **Global Languages & World Currencies** — View XEM unit price and convert your wallet balance across major world currencies with multi-language UI support.
-- **Poloniex & Gate.io Trading** — Connect your exchange API credentials (encrypted via Android Keystore AES-256-GCM) to monitor markets and manage orders.
+- **Poloniex & Gate.io Trading (+ IP Whitelist Helper)** — Connect your exchange API credentials (encrypted via Android Keystore AES-256-GCM) to monitor markets and manage orders, with a built-in **Public IP Address** box and one-tap **Salin IP** button to simplify IP whitelisting.
 - **NEM Ecosystem & Harvesting Payout Monitor** — Track delegated harvesting rewards and explore NEM ecosystem tools (namespaces, mosaics, and more).
 - **Light, Dark & System Themes** — Crisp Material 3 adaptive styling across phones, foldables, and tablets.
-- **Deep Security Audit** — Built-in security diagnostics covering keystore protection, cryptography, BIP-39 validation, and TLS transport checks.
+- **Transaction Alerts with Sound & Custom Logo** — Receive heads-up notifications with sound, vibration, and the NEM logo for incoming and outgoing XEM transfers (with sound toggle and test button in Settings).
+- **Deep Security Audit** — Built-in security diagnostics covering keystore protection, cryptography, BIP-39 validation, and TLS transport checks, auto-shown on wallet open/switch.
 - **0% Mandatory App Service Fee** — Transfers carry only the standard NEM blockchain network fee.
+
+> 📖 **Baca selengkapnya:** [Sejarah NEM (XEM), Smart Asset vs Ethereum & Keamanan Tahan Kuantum](NEM_XEM_HISTORY_AND_SECURITY.md)
 
 ---
 
-## Download APK
+## Trading API Setup (Poloniex & Gate.io — IP Whitelist)
 
-Automated builds are produced via **GitHub Actions** (`.github/workflows/build-apk.yml`):
+Both **Poloniex** and **Gate.io** strongly recommend (or require) binding API keys to a trusted **IP Whitelist**. XemVault makes this quick directly inside the **Trading** menu:
 
-1. Open the **Releases** section on this repository to download **`XemVault-v1.0.apk`**.
+1. Open the **Trading** tab in XemVault (also available inside the **API Key** setup sheet via the key icon).
+2. Check the **Alamat IP Whitelist API** box — it displays your device's current public outbound IP address (detected over HTTPS via `api.ipify.org`, `api64.ipify.org`, or `checkip.amazonaws.com` as fallback).
+3. Tap **Salin IP** to copy the IP address to your clipboard.
+4. Paste the copied IP into your exchange API settings:
+   - **Poloniex:** *Account → API Management → Create API Key* → enable **Read** and **Spot Trade** only (**disable Withdraw**) → paste your IP into **IP Whitelist**.
+   - **Gate.io:** *Profile → API Management → Create APIv4 Key* → enable **Spot Trade (Read & Write)** only (**disable Withdraw**) → paste your IP into **IP Permissions / Whitelist**.
+5. Return to XemVault, tap the **Key** icon in the Trading screen, and paste your **API Key** and **API Secret**. Credentials are stored encrypted locally with **Android Keystore (AES-256-GCM)**.
+
+> **Catatan / Notes:**
+> - **Dynamic IP:** Mobile networks and many home Wi-Fi routers change public IP addresses periodically. If an exchange returns an IP permission error after switching networks, tap the **Refresh** icon in the IP box, copy the new IP, and update the whitelist on Poloniex or Gate.io.
+> - **Security:** Never enable **Withdraw (Penarikan)** permission on trading API keys, and never share your API Secret.
+
+---
+
+## Download APK (Latest: v1.1.0)
+
+Automated builds are produced via **GitHub Actions** (`.github/workflows/build-apk.yml`), running all unit tests before publishing above the previous `v1.0.0` release:
+
+1. Open the **Releases** section on this repository to download **`XemVault-v1.1.0.apk`**.
 2. Alternatively, open the **Actions** tab → latest green **Build Android APK** run → **Artifacts** → **`XemVault-debug-apk`**.
 
 ---

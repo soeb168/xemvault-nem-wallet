@@ -93,6 +93,14 @@ class NemNisClient {
         .readTimeout(3_500, TimeUnit.MILLISECONDS)
         .build()
 
+    private val noRedirectClient: OkHttpClient = httpClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    private fun safeQuery(value: String): String =
+        java.net.URLEncoder.encode(value.trim(), "UTF-8")
+
     private val heartbeatAdapter = moshi.adapter(NisHeartbeatResponse::class.java)
     private val heightAdapter = moshi.adapter(NisChainHeightResponse::class.java)
     private val nodeInfoAdapter = moshi.adapter(NisNodeInfoResponse::class.java)
@@ -205,7 +213,7 @@ class NemNisClient {
     suspend fun getAccount(baseUrl: String, address: String): Result<NisAccountMetaDataPair> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val url = "${baseUrl.trimEnd('/')}/account/get?address=${address.trim()}"
+                val url = "${baseUrl.trimEnd('/')}/account/get?address=${safeQuery(address)}"
                 val req = Request.Builder().url(url).get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} dari node")
@@ -218,7 +226,7 @@ class NemNisClient {
     suspend fun getTransfers(baseUrl: String, address: String): Result<List<NisTransactionMetaPair>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val url = "${baseUrl.trimEnd('/')}/account/transfers/all?address=${address.trim()}"
+                val url = "${baseUrl.trimEnd('/')}/account/transfers/all?address=${safeQuery(address)}"
                 val req = Request.Builder().url(url).get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} dari node")
@@ -231,7 +239,7 @@ class NemNisClient {
     suspend fun getHarvests(baseUrl: String, address: String): Result<List<NisHarvestInfo>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val url = "${baseUrl.trimEnd('/')}/account/harvests?address=${address.trim()}"
+                val url = "${baseUrl.trimEnd('/')}/account/harvests?address=${safeQuery(address)}"
                 val req = Request.Builder().url(url).get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} dari node")
@@ -268,11 +276,12 @@ class NemNisClient {
     ): Result<NisAnnounceResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = announceReqAdapter.toJson(NisAnnounceRequest(dataHex.trim(), signatureHex.trim()))
+            val validBase = com.example.core.security.NemAddressValidator.validateNodeUrl(baseUrl).getOrThrow()
             val req = Request.Builder()
-                .url("${baseUrl.trimEnd('/')}/transaction/announce")
+                .url("${validBase.trimEnd('/')}/transaction/announce")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
+            noRedirectClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val errMsg = runCatching { errorResAdapter.fromJson(body)?.message }.getOrNull()
@@ -302,9 +311,10 @@ class NemNisClient {
     suspend fun pingPayoutEndpoint(endpointUrl: String): Result<Pair<Int, Long>> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val validUrl = com.example.core.security.NemAddressValidator.validateNodeUrl(endpointUrl).getOrThrow()
                 val startNs = System.nanoTime()
-                val req = Request.Builder().url(endpointUrl.trim()).get().build()
-                probeClient.newCall(req).execute().use { resp ->
+                val req = Request.Builder().url(validUrl).get().build()
+                noRedirectClient.newCall(req).execute().use { resp ->
                     Pair(resp.code, elapsedMs(startNs))
                 }
             }
@@ -331,7 +341,7 @@ class NemNisClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder()
-                    .url("${baseUrl.trimEnd('/')}/account/namespace/page?address=${address.trim()}")
+                    .url("${baseUrl.trimEnd('/')}/account/namespace/page?address=${safeQuery(address)}")
                     .get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
@@ -351,7 +361,7 @@ class NemNisClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder()
-                    .url("${baseUrl.trimEnd('/')}/account/mosaic/owned?address=${address.trim()}")
+                    .url("${baseUrl.trimEnd('/')}/account/mosaic/owned?address=${safeQuery(address)}")
                     .get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
@@ -380,7 +390,7 @@ class NemNisClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder()
-                    .url("${baseUrl.trimEnd('/')}/account/mosaic/definition/page?address=${address.trim()}")
+                    .url("${baseUrl.trimEnd('/')}/account/mosaic/definition/page?address=${safeQuery(address)}")
                     .get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
@@ -394,7 +404,7 @@ class NemNisClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder()
-                    .url("${baseUrl.trimEnd('/')}/account/get?address=${address.trim()}")
+                    .url("${baseUrl.trimEnd('/')}/account/get?address=${safeQuery(address)}")
                     .get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
@@ -408,7 +418,7 @@ class NemNisClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder()
-                    .url("${baseUrl.trimEnd('/')}/account/unconfirmedTransactions?address=${address.trim()}")
+                    .url("${baseUrl.trimEnd('/')}/account/unconfirmedTransactions?address=${safeQuery(address)}")
                     .get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")

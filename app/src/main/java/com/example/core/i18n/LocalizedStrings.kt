@@ -28,12 +28,17 @@ data class AppStrings(
     val buy: String = "Beli",
     val sell: String = "Jual",
     val search: String = "Cari…",
+    val aboutNem: String = "Tentang NEM (XEM)",
+    val contactUs: String = "Hubungi Kami",
+    val followDeviceLang: String = "Ikuti Bahasa HP (Otomatis)",
 )
 
 val LocalAppStrings = staticCompositionLocalOf { AppStrings() }
 
 object LocalizedStrings {
-    fun forLanguage(code: String): AppStrings = when (code.lowercase()) {
+    fun forLanguage(code: String): AppStrings = when (
+        (if (code.isBlank() || code.equals("SYSTEM", ignoreCase = true)) WorldCatalog.resolveDeviceLanguageCode() else code).lowercase()
+    ) {
         "id" -> AppStrings()
         "ms" -> AppStrings(
             navHome = "Utama", navNodes = "Nod", navTrading = "Dagang", navSend = "Hantar", navFeatures = "Ciri",
@@ -42,6 +47,7 @@ object LocalizedStrings {
             settings = "Tetapan", securityAudit = "Audit Keselamatan", language = "Bahasa", currency = "Mata Wang",
             quantumShield = "Perisai Kuantum", addWallet = "Tambah Dompet", screenShield = "Pelindung Skrin",
             onChainActivity = "Aktiviti On-Chain", spotTradingTitle = "Dagangan Spot API", buy = "Beli", sell = "Jual", search = "Cari…",
+            aboutNem = "Tentang NEM (XEM)", contactUs = "Hubungi Kami", followDeviceLang = "Ikut Bahasa Telefon (Auto)",
         )
         "en" -> AppStrings(
             navHome = "Home", navNodes = "Nodes", navTrading = "Trade", navSend = "Send", navFeatures = "Tools",
@@ -50,6 +56,7 @@ object LocalizedStrings {
             settings = "Settings", securityAudit = "Security Audit", language = "Language", currency = "Currency",
             quantumShield = "Quantum Shield", addWallet = "Add Wallet", screenShield = "Screen Shield (Anti-Screenshot)",
             onChainActivity = "On-Chain Activity", spotTradingTitle = "Spot Trading API", buy = "Buy", sell = "Sell", search = "Search…",
+            aboutNem = "About NEM (XEM)", contactUs = "Contact Us", followDeviceLang = "Follow Phone Language (Auto)",
         )
         "ar" -> AppStrings(
             navHome = "الرئيسية", navNodes = "العقد", navTrading = "تداول", navSend = "إرسال", navFeatures = "الأدوات",
@@ -170,6 +177,7 @@ object LocalizedStrings {
             settings = "Settings", securityAudit = "Security Audit", language = "Language", currency = "Currency",
             quantumShield = "Quantum Shield", addWallet = "Add Wallet", screenShield = "Screen Shield (Anti-Screenshot)",
             onChainActivity = "On-Chain Activity", spotTradingTitle = "Spot Trading API", buy = "Buy", sell = "Sell", search = "Search…",
+            aboutNem = "About NEM (XEM)", contactUs = "Contact Us", followDeviceLang = "Follow Phone Language (Auto)",
         )
     }
 }

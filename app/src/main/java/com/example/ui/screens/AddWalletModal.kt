@@ -767,7 +767,12 @@ private fun DecryptPcQrStep(
                     val derived = NemCryptoEngine.deriveFromPrivateKeyHex(privHex, network)
                     derived.fold(
                         onSuccess = { gen ->
-                            onDecrypted(encrypted.walletName, gen.address, gen.privateKeyHex) { err -> errorMsg = err }
+                            val expected = encrypted.expectedAddress
+                            if (expected != null && !gen.address.equals(expected, ignoreCase = true)) {
+                                errorMsg = "Alamat hasil dekripsi (${NemAddressValidator.shortenAddress(gen.address)}) tidak cocok dengan alamat di QR (${NemAddressValidator.shortenAddress(expected)}). Periksa password Anda."
+                            } else {
+                                onDecrypted(encrypted.walletName, gen.address, gen.privateKeyHex) { err -> errorMsg = err }
+                            }
                         },
                         onFailure = { err -> errorMsg = err.message ?: "Gagal membentuk alamat NEM" },
                     )

@@ -19,11 +19,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -53,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,6 +68,7 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.network.ExchangeId
 import com.example.ui.TradingUiState
 import com.example.ui.components.InfoTag
+import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.MonoDataText
 import com.example.ui.theme.NemCyan
 import com.example.ui.theme.NemCyanDark
@@ -85,12 +91,14 @@ fun TradingScreen(
     onSelectSymbol: (String) -> Unit,
     onRefreshMarket: () -> Unit,
     onRefreshAccount: () -> Unit,
+    onRefreshPublicIp: () -> Unit,
     onSaveApiCredentials: (ExchangeId, String, String, (Boolean, String) -> Unit) -> Unit,
     onClearApiCredentials: (ExchangeId) -> Unit,
     onSubmitOrder: (side: String, type: String, price: String?, quantity: String, (Boolean, String) -> Unit) -> Unit,
     onCancelOrder: (String) -> Unit,
     onNotify: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val strings = LocalAppStrings.current
     var showApiSheet by remember { mutableStateOf(false) }
     var orderSide by remember { mutableStateOf("BUY") }
@@ -195,6 +203,20 @@ fun TradingScreen(
                     )
                 }
             }
+        }
+
+        // Public IP Whitelist Box (Poloniex & Gate.io)
+        item {
+            PublicIpWhitelistCard(
+                publicIp = uiState.publicIpAddress,
+                isLoading = uiState.isLoadingPublicIp,
+                errorMessage = uiState.publicIpError,
+                onRefresh = onRefreshPublicIp,
+                onCopy = { ip ->
+                    copyToClipboard(context, "IP Whitelist Exchange", ip)
+                    onNotify("Alamat IP disalin: $ip")
+                },
+            )
         }
 
         // Ticker card
@@ -560,6 +582,14 @@ fun TradingScreen(
             ExchangeApiSheetContent(
                 exchange = uiState.selectedExchange,
                 isConnected = uiState.isCurrentExchangeConnected,
+                publicIp = uiState.publicIpAddress,
+                isLoadingPublicIp = uiState.isLoadingPublicIp,
+                publicIpError = uiState.publicIpError,
+                onRefreshPublicIp = onRefreshPublicIp,
+                onCopyIp = { ip ->
+                    copyToClipboard(context, "IP Whitelist Exchange", ip)
+                    onNotify("Alamat IP disalin: $ip")
+                },
                 onSave = { key, secret, setError ->
                     onSaveApiCredentials(uiState.selectedExchange, key, secret) { ok, msg ->
                         if (ok) {
@@ -586,9 +616,150 @@ private fun TickerStat(label: String, value: String) {
 }
 
 @Composable
+private fun PublicIpWhitelistCard(
+    publicIp: String?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRefresh: () -> Unit,
+    onCopy: (String) -> Unit,
+    compact: Boolean = false,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(if (compact) "api_sheet_ip_whitelist_card" else "trading_ip_whitelist_card"),
+        shape = RoundedCornerShape(16.dp),
+        color = SlateCard,
+        border = BorderStroke(1.dp, NemCyan.copy(alpha = 0.35f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(if (compact) 12.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = NemCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text = "Alamat IP Whitelist API",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Untuk izin IP di Poloniex & Gate.io",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = !isLoading,
+                    modifier = Modifier.testTag(if (compact) "api_sheet_refresh_ip_btn" else "trading_refresh_ip_btn"),
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = NemCyan,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Muat ulang alamat IP publik",
+                            tint = NemCyan,
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = ObsidianBackground,
+                border = BorderStroke(1.dp, SlateBorder),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val displayText = when {
+                        !publicIp.isNullOrBlank() -> publicIp
+                        isLoading -> "Mendeteksi IP publik…"
+                        else -> "IP belum tersedia"
+                    }
+                    Text(
+                        text = displayText,
+                        style = MonoDataText.copy(fontWeight = FontWeight.Bold),
+                        color = if (!publicIp.isNullOrBlank()) NemTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = { publicIp?.let(onCopy) },
+                        enabled = !publicIp.isNullOrBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NemTealDark,
+                            contentColor = NemTeal,
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag(if (compact) "api_sheet_copy_ip_btn" else "trading_copy_ip_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Salin alamat IP",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Salin IP", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank() && publicIp.isNullOrBlank()) {
+                Text(
+                    text = "$errorMessage — ketuk ikon muat ulang untuk mencoba lagi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusError,
+                )
+            } else {
+                Text(
+                    text = "IP publik dapat berubah saat berpindah Wi-Fi atau paket data. Perbarui whitelist di Poloniex/Gate.io jika muncul error izin IP.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExchangeApiSheetContent(
     exchange: ExchangeId,
     isConnected: Boolean,
+    publicIp: String?,
+    isLoadingPublicIp: Boolean,
+    publicIpError: String?,
+    onRefreshPublicIp: () -> Unit,
+    onCopyIp: (String) -> Unit,
     onSave: (key: String, secret: String, setError: (String) -> Unit) -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -600,6 +771,7 @@ private fun ExchangeApiSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -628,6 +800,15 @@ private fun ExchangeApiSheetContent(
                 )
             }
         }
+
+        PublicIpWhitelistCard(
+            publicIp = publicIp,
+            isLoading = isLoadingPublicIp,
+            errorMessage = publicIpError,
+            onRefresh = onRefreshPublicIp,
+            onCopy = onCopyIp,
+            compact = true,
+        )
 
         OutlinedTextField(
             value = apiKey,

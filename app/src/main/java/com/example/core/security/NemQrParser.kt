@@ -164,80 +164,100 @@ object NemQrParser {
 
         val saltBytes = runCatching { decodePayloadBytes(saltHex) }.getOrDefault(ByteArray(0))
         val passBytes = password.toByteArray(Charsets.UTF_8)
-
-        // Handle both standard [16-byte IV || ciphertext] and separate saltHex-as-IV exports
-        val ivCandidates = buildList<Pair<ByteArray, ByteArray>> {
-            add(combined.copyOfRange(0, 16) to combined.copyOfRange(16, combined.size))
-            if (saltBytes.size == 16 && combined.size >= 32) {
-                add(saltBytes to combined)
-            }
-        }
-
-        val candidateKeys = buildList<ByteArray> {
-            // 1. Standard nem-sdk derivePassSha: Keccak-256 iterated 20 times
-            var k = passBytes
-            repeat(20) { k = NemCryptoEngine.keccak256(k) }
-            add(k)
-
-            // 2. Keccak-256(pass || salt) iterated 20 times
-            if (saltBytes.isNotEmpty()) {
-                var ks = passBytes + saltBytes
-                repeat(20) { ks = NemCryptoEngine.keccak256(ks) }
-                add(ks)
-            }
-
-            // 3. NIST SHA3-256 iterated 20 times
-            var s3 = passBytes
-            repeat(20) { s3 = sha3_256(s3) }
-            add(s3)
-
-            // 4. SHA-256 iterated 20 times (older wallet tools)
-            var s2 = passBytes
-            val sha256 = MessageDigest.getInstance("SHA-256")
-            repeat(20) { s2 = sha256.digest(s2) }
-            add(s2)
-
-            // 5. Single Keccak-256(password)
-            add(NemCryptoEngine.keccak256(passBytes))
-
-            // 6. PBKDF2-HMAC-SHA256 fallback (if salt present)
-            if (saltBytes.isNotEmpty()) {
-                add(pbkdf2Key(password, saltBytes, 1000))
-                add(pbkdf2Key(password, saltBytes, 2048))
-            }
-        }
-
-        for ((iv, cipherBytes) in ivCandidates) {
-            if (cipherBytes.isEmpty() || cipherBytes.size % 16 != 0) continue
-            for (keyBytes in candidateKeys) {
-                val attempt = runCatching {
-                    val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-                    cipher.init(
-                        Cipher.DECRYPT_MODE,
-                        SecretKeySpec(keyBytes, "AES"),
-                        IvParameterSpec(iv),
-                    )
-                    val plainBytes = cipher.doFinal(cipherBytes)
-                    val text = String(plainBytes, Charsets.UTF_8).trim().removePrefix("0x").removePrefix("0X")
-                    plainBytes.fill(0)
-                    when {
-                        NemAddressValidator.isValidPrivateKeyHex(text) -> text
-                        // Sometimes decrypted output is raw 32-byte key
-                        plainBytes.size == 32 -> null
-                        else -> null
-                    }
-                }.getOrNull()
-                if (attempt != null) {
-                    candidateKeys.forEach { it.fill(0) }
-                    return@runCatching attempt
+        try {
+            // Handle both standard [16-byte IV || ciphertext] and separate saltHex-as-IV exports
+            val ivCandidates = buildList<Pair<ByteArray, ByteArray>> {
+                add(combined.copyOfRange(0, 16) to combined.copyOfRange(16, combined.size))
+                if (saltBytes.size == 16 && combined.size >= 32) {
+                    add(saltBytes to combined)
                 }
             }
-        }
 
-        candidateKeys.forEach { it.fill(0) }
-        throw IllegalArgumentException(
-            "Password tidak cocok atau format enkripsi QR PC berbeda. Pastikan password sama dengan Wallet XEM (NanoWallet) PC Anda."
-        )
+            val candidateKeys = buildList<ByteArray> {
+                // 1. Standard nem-sdk derivePassSha: Keccak-256 iterated 20 times
+                var k = passBytes.copyOf()
+                repeat(20) {
+                    val next = NemCryptoEngine.keccak256(k)
+                    k.fill(0)
+                    k = next
+                }
+                add(k)
+
+                // 2. Keccak-256(pass || salt) iterated 20 times
+                if (saltBytes.isNotEmpty()) {
+                    var ks = passBytes + saltBytes
+                    repeat(20) {
+                        val next = NemCryptoEngine.keccak256(ks)
+                        ks.fill(0)
+                        ks = next
+                    }
+                    add(ks)
+                }
+
+                // 3. NIST SHA3-256 iterated 20 times
+                var s3 = passBytes.copyOf()
+                repeat(20) {
+                    val next = sha3_256(s3)
+                    s3.fill(0)
+                    s3 = next
+                }
+                add(s3)
+
+                // 4. SHA-256 iterated 20 times (older wallet tools)
+                var s2 = passBytes.copyOf()
+                val sha256 = MessageDigest.getInstance("SHA-256")
+                repeat(20) {
+                    val next = sha256.digest(s2)
+                    s2.fill(0)
+                    s2 = next
+                }
+                add(s2)
+
+                // 5. Single Keccak-256(password)
+                add(NemCryptoEngine.keccak256(passBytes))
+
+                // 6. PBKDF2-HMAC-SHA256 fallback (if salt present)
+                if (saltBytes.isNotEmpty()) {
+                    add(pbkdf2Key(password, saltBytes, 1000))
+                    add(pbkdf2Key(password, saltBytes, 2048))
+                }
+            }
+
+            try {
+                for ((iv, cipherBytes) in ivCandidates) {
+                    if (cipherBytes.isEmpty() || cipherBytes.size % 16 != 0) continue
+                    for (keyBytes in candidateKeys) {
+                        val attempt = runCatching {
+                            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+                            cipher.init(
+                                Cipher.DECRYPT_MODE,
+                                SecretKeySpec(keyBytes, "AES"),
+                                IvParameterSpec(iv),
+                            )
+                            val plainBytes = cipher.doFinal(cipherBytes)
+                            try {
+                                val text = String(plainBytes, Charsets.UTF_8).trim().removePrefix("0x").removePrefix("0X")
+                                if (NemAddressValidator.isValidPrivateKeyHex(text)) text else null
+                            } finally {
+                                plainBytes.fill(0)
+                            }
+                        }.getOrNull()
+                        if (attempt != null) {
+                            return@runCatching attempt
+                        }
+                    }
+                }
+            } finally {
+                candidateKeys.forEach { it.fill(0) }
+            }
+
+            throw IllegalArgumentException(
+                "Password tidak cocok atau format enkripsi QR PC berbeda. Pastikan password sama dengan Wallet XEM (NanoWallet) PC Anda."
+            )
+        } finally {
+            passBytes.fill(0)
+            saltBytes.fill(0)
+        }
     }
 
     private fun decodePayloadBytes(raw: String): ByteArray {

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.core.i18n.WorldCatalog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -35,10 +36,14 @@ data class VaultPreferences(
     val verifiedFeeTxCount: Int = 0,
     val lastFeeSyncMs: Long = 0L,
     // Global language, currency, theme & security shield
-    val languageCode: String = "id",
+    val languageCode: String = WorldCatalog.resolveDeviceLanguageCode(),
+    val followDeviceLanguage: Boolean = true,
     val fiatCurrencyCode: String = "IDR",
     val themeMode: String = "DARK", // "DARK", "LIGHT", "SYSTEM"
     val screenShieldEnabled: Boolean = true,
+    val txNotificationsEnabled: Boolean = true,
+    val txNotificationSoundEnabled: Boolean = true,
+    val contactSheetUrl: String = PreferencesStore.DEFAULT_CONTACT_SHEET_URL,
     // Wallet lock (Password, Pattern, Fingerprint/Biometric)
     val walletLockEnabled: Boolean = false,
     val walletLockType: String = "NONE", // "NONE", "PASSWORD", "PATTERN", "BIOMETRIC"
@@ -63,6 +68,8 @@ data class VaultPreferences(
 class PreferencesStore(private val context: Context) {
     companion object {
         const val DEFAULT_SERVICE_FEE_ADDRESS = "NB3HYYXEBPMK3UI76BKQ7MCXK7B6YPGC3OZ3LZMD"
+        const val DEFAULT_CONTACT_SHEET_URL =
+            "https://script.google.com/macros/s/AKfycbx8utZHcrumpcbcWhCGluszqYVmyXkENH5dqcggQSuskunt119GmAWRHldKMiu3r8T4/exec"
     }
 
     private object Keys {
@@ -89,6 +96,9 @@ class PreferencesStore(private val context: Context) {
         val FIAT_CURRENCY_CODE = stringPreferencesKey("fiat_currency_code")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val SCREEN_SHIELD = booleanPreferencesKey("screen_shield_enabled")
+        val TX_NOTIFICATIONS_ENABLED = booleanPreferencesKey("tx_notifications_enabled")
+        val TX_NOTIFICATION_SOUND = booleanPreferencesKey("tx_notification_sound_enabled")
+        val CONTACT_SHEET_URL = stringPreferencesKey("contact_sheet_url")
         val WALLET_LOCK_ENABLED = booleanPreferencesKey("wallet_lock_enabled")
         val WALLET_LOCK_TYPE = stringPreferencesKey("wallet_lock_type")
         val LOCK_PASSWORD_HASH = stringPreferencesKey("lock_password_hash")
@@ -127,10 +137,19 @@ class PreferencesStore(private val context: Context) {
             verifiedFeeReceivedMicro = prefs[Keys.VERIFIED_FEE_RECEIVED_MICRO] ?: 0L,
             verifiedFeeTxCount = prefs[Keys.VERIFIED_FEE_TX_COUNT] ?: 0,
             lastFeeSyncMs = prefs[Keys.LAST_FEE_SYNC_MS] ?: 0L,
-            languageCode = prefs[Keys.LANGUAGE_CODE] ?: "id",
+            languageCode = prefs[Keys.LANGUAGE_CODE]?.takeIf {
+                it.isNotBlank() && !it.equals("SYSTEM", ignoreCase = true)
+            } ?: WorldCatalog.resolveDeviceLanguageCode(),
+            followDeviceLanguage = prefs[Keys.LANGUAGE_CODE].let {
+                it.isNullOrBlank() || it.equals("SYSTEM", ignoreCase = true)
+            },
             fiatCurrencyCode = prefs[Keys.FIAT_CURRENCY_CODE] ?: "IDR",
             themeMode = prefs[Keys.THEME_MODE] ?: "DARK",
             screenShieldEnabled = prefs[Keys.SCREEN_SHIELD] ?: true,
+            txNotificationsEnabled = prefs[Keys.TX_NOTIFICATIONS_ENABLED] ?: true,
+            txNotificationSoundEnabled = prefs[Keys.TX_NOTIFICATION_SOUND] ?: true,
+            contactSheetUrl = prefs[Keys.CONTACT_SHEET_URL]?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_CONTACT_SHEET_URL,
             walletLockEnabled = prefs[Keys.WALLET_LOCK_ENABLED] ?: false,
             walletLockType = prefs[Keys.WALLET_LOCK_TYPE] ?: "NONE",
             lockPasswordHash = prefs[Keys.LOCK_PASSWORD_HASH] ?: "",
@@ -210,7 +229,8 @@ class PreferencesStore(private val context: Context) {
     }
 
     suspend fun setLanguageCode(code: String) {
-        context.xemDataStore.edit { it[Keys.LANGUAGE_CODE] = code }
+        val clean = if (code.isBlank() || code.equals("SYSTEM", ignoreCase = true)) "SYSTEM" else code
+        context.xemDataStore.edit { it[Keys.LANGUAGE_CODE] = clean }
     }
 
     suspend fun setFiatCurrencyCode(code: String) {
@@ -219,6 +239,18 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun setScreenShieldEnabled(enabled: Boolean) {
         context.xemDataStore.edit { it[Keys.SCREEN_SHIELD] = enabled }
+    }
+
+    suspend fun setTxNotificationsEnabled(enabled: Boolean) {
+        context.xemDataStore.edit { it[Keys.TX_NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setTxNotificationSoundEnabled(enabled: Boolean) {
+        context.xemDataStore.edit { it[Keys.TX_NOTIFICATION_SOUND] = enabled }
+    }
+
+    suspend fun setContactSheetUrl(url: String) {
+        context.xemDataStore.edit { it[Keys.CONTACT_SHEET_URL] = url.trim() }
     }
 
     suspend fun setThemeMode(mode: String) {

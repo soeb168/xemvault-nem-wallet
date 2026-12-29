@@ -28,14 +28,18 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Feedback
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -62,10 +66,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.WorldCatalog
+import com.example.core.network.ContactSubmitResult
 import com.example.ui.XemUiState
+import com.example.ui.components.AboutNemSheetContent
 import com.example.ui.components.AllCurrenciesSheetContent
 import com.example.ui.components.CoffeeSupportBannerCard
 import com.example.ui.components.CoffeeSupportSheetContent
+import com.example.ui.components.ContactUsSheetContent
 import com.example.ui.components.ContactsSheetContent
 import com.example.ui.components.InfoTag
 import com.example.ui.components.LockSetupSheetContent
@@ -80,6 +87,9 @@ fun SettingsScreen(
     onSelectCurrency: (String) -> Unit,
     onSelectThemeMode: (String) -> Unit,
     onToggleScreenShield: (Boolean) -> Unit,
+    onToggleTxNotifications: (Boolean) -> Unit,
+    onToggleTxNotificationSound: (Boolean) -> Unit,
+    onSendTestNotification: () -> Unit,
     onSelectNetwork: (String) -> Unit,
     onSavePasswordLock: (password: String, biometricEnabled: Boolean, onDone: (Boolean, String) -> Unit) -> Unit,
     onSavePatternLock: (dots: List<Int>, biometricEnabled: Boolean, onDone: (Boolean, String) -> Unit) -> Unit,
@@ -92,6 +102,14 @@ fun SettingsScreen(
     onOpenSecurityAudit: () -> Unit,
     onOpenPayout: () -> Unit,
     onOpenWalletsMenu: () -> Unit,
+    onSaveContactSheetUrl: (String, (Boolean, String) -> Unit) -> Unit,
+    onSubmitContactMessage: (
+        sheetUrl: String,
+        name: String,
+        contact: String,
+        message: String,
+        onResult: (Result<ContactSubmitResult>) -> Unit,
+    ) -> Unit,
     onNotify: (String) -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -101,6 +119,8 @@ fun SettingsScreen(
     var showLockSetupSheet by remember { mutableStateOf(false) }
     var showContactsSheet by remember { mutableStateOf(false) }
     var showCoffeeSheet by remember { mutableStateOf(false) }
+    var showAboutNemSheet by remember { mutableStateOf(false) }
+    var showContactUsSheet by remember { mutableStateOf(false) }
 
     val currentLang = remember(uiState.preferences.languageCode) {
         WorldCatalog.findLanguage(uiState.preferences.languageCode)
@@ -310,10 +330,15 @@ fun SettingsScreen(
         }
 
         item {
+            val langSubtitle = if (uiState.preferences.followDeviceLanguage) {
+                "${currentLang.nativeName} • ${strings.followDeviceLang}"
+            } else {
+                "${currentLang.nativeName} (${currentLang.englishName}) • ${WorldCatalog.languages.size}+ bahasa dunia"
+            }
             SettingsActionCard(
                 icon = Icons.Rounded.Language,
                 title = strings.language,
-                subtitle = "${currentLang.nativeName} (${currentLang.englishName}) • ${WorldCatalog.languages.size}+ bahasa dunia",
+                subtitle = langSubtitle,
                 modifier = Modifier.testTag("settings_language_card"),
                 onClick = { showLanguageSheet = true },
             )
@@ -368,6 +393,104 @@ fun SettingsScreen(
             }
         }
 
+        // Transaction Notifications Card (Incoming & Outgoing with Sound & Logo)
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_tx_notifications_card"),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = if (uiState.preferences.txNotificationsEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Notifikasi Koin Masuk & Kirim",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Tampilkan banner dengan logo NEM saat menerima atau mengirim XEM",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = uiState.preferences.txNotificationsEnabled,
+                            onCheckedChange = onToggleTxNotifications,
+                            modifier = Modifier.testTag("tx_notifications_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.VolumeUp,
+                            contentDescription = null,
+                            tint = if (uiState.preferences.txNotificationsEnabled && uiState.preferences.txNotificationSoundEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Suara Notifikasi",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Putar suara & getar untuk setiap transaksi baru",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = uiState.preferences.txNotificationSoundEnabled,
+                            enabled = uiState.preferences.txNotificationsEnabled,
+                            onCheckedChange = onToggleTxNotificationSound,
+                            modifier = Modifier.testTag("tx_notification_sound_switch"),
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onSendTestNotification,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("test_tx_notification_btn"),
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tes Notifikasi dengan Suara & Logo")
+                    }
+                }
+            }
+        }
+
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -399,7 +522,7 @@ fun SettingsScreen(
             SettingsActionCard(
                 icon = Icons.Rounded.Shield,
                 title = strings.securityAudit,
-                subtitle = "Jalankan 10 pengujian mendalam: Kyber-1024, Dilithium-3, Keystore, BIP-39 & TLS",
+                subtitle = "11 pengujian mendalam: Kyber-1024, Dilithium-3, Keystore, BIP-39, Higiene & Backup PQ",
                 modifier = Modifier.testTag("settings_security_audit_card"),
                 onClick = onOpenSecurityAudit,
             )
@@ -412,6 +535,30 @@ fun SettingsScreen(
                 subtitle = "Kelola payout harvesting node & sinkronisasi paralel",
                 modifier = Modifier.testTag("settings_payout_card"),
                 onClick = onOpenPayout,
+            )
+        }
+
+        item {
+            SettingsActionCard(
+                icon = Icons.Rounded.Info,
+                title = strings.aboutNem,
+                subtitle = "Smart Asset System (Namespaces, Mosaics, Multisig, Apostille), ketahanan kuantum & kelebihan XEM",
+                modifier = Modifier.testTag("settings_about_nem_card"),
+                onClick = { showAboutNemSheet = true },
+            )
+        }
+
+        item {
+            SettingsActionCard(
+                icon = Icons.Rounded.Feedback,
+                title = strings.contactUs,
+                subtitle = if (uiState.preferences.contactSheetUrl.isBlank()) {
+                    "Kirim pesan/saran ke Google Sheet Anda (atur link Apps Script / Sheet)"
+                } else {
+                    "Terhubung ke Google Sheet • Ketuk untuk kirim pesan atau masukan"
+                },
+                modifier = Modifier.testTag("settings_contact_us_card"),
+                onClick = { showContactUsSheet = true },
             )
         }
 
@@ -472,6 +619,34 @@ fun SettingsScreen(
         }
     }
 
+    if (showAboutNemSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAboutNemSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            AboutNemSheetContent(onClose = { showAboutNemSheet = false })
+        }
+    }
+
+    if (showContactUsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showContactUsSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            ContactUsSheetContent(
+                savedSheetUrl = uiState.preferences.contactSheetUrl,
+                onSaveSheetUrl = onSaveContactSheetUrl,
+                onSubmitMessage = onSubmitContactMessage,
+                onNotify = onNotify,
+                onClose = { showContactUsSheet = false },
+            )
+        }
+    }
+
     if (showLanguageSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -481,6 +656,7 @@ fun SettingsScreen(
         ) {
             WorldLanguagePickerSheet(
                 selectedCode = uiState.preferences.languageCode,
+                followDeviceLanguage = uiState.preferences.followDeviceLanguage,
                 onSelect = { code ->
                     onSelectLanguage(code)
                     showLanguageSheet = false
@@ -552,10 +728,12 @@ private fun SettingsActionCard(
 @Composable
 private fun WorldLanguagePickerSheet(
     selectedCode: String,
+    followDeviceLanguage: Boolean,
     onSelect: (String) -> Unit,
 ) {
     val strings = LocalAppStrings.current
     var query by remember { mutableStateOf("") }
+    val deviceLang = remember { WorldCatalog.findLanguage(WorldCatalog.resolveDeviceLanguageCode()) }
     val filtered = remember(query) {
         val q = query.trim().lowercase(Locale.US)
         if (q.isEmpty()) WorldCatalog.languages
@@ -593,8 +771,53 @@ private fun WorldLanguagePickerSheet(
                 .heightIn(max = 420.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (query.isBlank()) {
+                item(key = "SYSTEM") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect("SYSTEM") }
+                            .testTag("language_option_system"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (followDeviceLanguage) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            1.dp,
+                            if (followDeviceLanguage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.followDeviceLang,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (followDeviceLanguage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Terdeteksi: ${deviceLang.nativeName} (${deviceLang.englishName})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (followDeviceLanguage) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             items(filtered, key = { it.code }) { lang ->
-                val selected = lang.code.equals(selectedCode, ignoreCase = true)
+                val selected = !followDeviceLanguage && lang.code.equals(selectedCode, ignoreCase = true)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -1,0 +1,129 @@
+package com.example
+
+import com.example.core.network.ContactSheetClient
+import com.example.core.security.NemAddressValidator
+import com.example.core.security.NemCryptoEngine
+import com.example.core.security.NemNetwork
+import com.example.core.security.WalletLockManager
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+class SecurityHardeningTest {
+
+    @Test
+    fun validateNodeUrl_blocksBypassVariantsAndUserInfo() {
+        val blocked = listOf(
+            "http://[::ffff:127.0.0.1]:7890",
+            "http://[::ffff:169.254.169.254]:7890",
+            "http://0:0:0:0:0:0:0:1:7890",
+            "http://[0:0:0:0:0:0:0:1]:7890",
+            "http://[fe80::1]:7890",
+            "http://[fc00::1]:7890",
+            "http://[fd12:3456::1]:7890",
+            "http://2130706433:7890",
+            "http://0x7f000001:7890",
+            "http://0177.0.0.1:7890",
+            "http://100.64.0.1:7890",
+            "http://metadata.google.internal:7890",
+            "https://api.poloniex.com@evil.example:7891",
+        )
+        for (url in blocked) {
+            assertTrue("Expected blocked node URL: $url", NemAddressValidator.validateNodeUrl(url).isFailure)
+        }
+        assertTrue(NemAddressValidator.validateNodeUrl("https://hugealice3.nem.ninja:7891").isSuccess)
+    }
+
+    @Test
+    fun validateExchangeUrl_blocksUserInfoAndNonStandardPort() {
+        assertTrue(NemAddressValidator.validateExchangeUrl("https://api.poloniex.com@evil.example/markets").isFailure)
+        assertTrue(NemAddressValidator.validateExchangeUrl("https://api.poloniex.com:8443/markets").isFailure)
+        assertTrue(NemAddressValidator.validateExchangeUrl("https://api.gateio.ws/api/v4/spot/tickers").isSuccess)
+    }
+
+    @Test
+    fun contactSheetClient_blocksMappedIpv6UserInfoAndCustomPort() {
+        assertTrue(ContactSheetClient.validateHttpsUrl("https://[::ffff:169.254.169.254]/").isFailure)
+        assertTrue(ContactSheetClient.validateHttpsUrl("https://user:pass@script.google.com/macros/s/x/exec").isFailure)
+        assertTrue(ContactSheetClient.validateHttpsUrl("https://script.google.com:8443/macros/s/x/exec").isFailure)
+        assertTrue(ContactSheetClient.validateHttpsUrl("https://0x7f000001/hook").isFailure)
+    }
+
+    @Test
+    fun addressChecksum_acceptsValidAndRejectsSingleCharTypo() {
+        val knownMainnet = "NB3HYYXEBPMK3UI76BKQ7MCXK7B6YPGC3OZ3LZMD"
+        assertTrue(NemCryptoEngine.isValidAddressChecksum(knownMainnet))
+
+        val generated = NemCryptoEngine.generateNewWallet(NemNetwork.MAINNET)
+        assertTrue(NemCryptoEngine.isValidAddressChecksum(generated.address))
+
+        val flippedLast = if (generated.address.last() == 'A') 'B' else 'A'
+        val typoAddress = generated.address.dropLast(1) + flippedLast
+        assertFalse(NemCryptoEngine.isValidAddressChecksum(typoAddress))
+    }
+
+    @Test
+    fun buildAndSignTransfer_rejectsInvalidRecipientChecksum() {
+        val sender = NemCryptoEngine.generateNewWallet(NemNetwork.MAINNET)
+        val recipient = NemCryptoEngine.generateNewWallet(NemNetwork.MAINNET)
+        val badChar = if (recipient.address.last() == 'A') 'B' else 'A'
+        val badRecipient = recipient.address.dropLast(1) + badChar
+
+        val res = NemCryptoEngine.buildAndSignTransfer(
+            privateKeyHex = sender.privateKeyHex,
+            network = NemNetwork.MAINNET,
+            recipientAddress = badRecipient,
+            amountMicro = 1_000_000L,
+            plainMessage = "test",
+            feeMicro = 100_000L,
+            nemTimestamp = 1_000L,
+        )
+        assertTrue(res.isFailure)
+    }
+
+    @Test
+    fun verifySignedTransfer_rejectsTrailingGarbageBytes() {
+        val sender = NemCryptoEngine.generateNewWallet(NemNetwork.MAINNET)
+        val recipient = NemCryptoEngine.generateNewWallet(NemNetwork.MAINNET)
+        val signed = NemCryptoEngine.buildAndSignTransfer(
+            privateKeyHex = sender.privateKeyHex,
+            network = NemNetwork.MAINNET,
+            recipientAddress = recipient.address,
+            amountMicro = 1_000_000L,
+            plainMessage = "ok",
+            feeMicro = 100_000L,
+            nemTimestamp = 1_000L,
+        ).getOrThrow()
+
+        assertTrue(NemCryptoEngine.verifySignedTransfer(signed.dataHex, signed.signatureHex).isSuccess)
+        assertTrue(NemCryptoEngine.verifySignedTransfer(signed.dataHex + "00", signed.signatureHex).isFailure)
+    }
+
+    @Test
+    fun walletLockManager_rejectsShortSaltOrHash() {
+        val hashed = WalletLockManager.hashSecret("S3curePass!")
+        assertTrue(WalletLockManager.verifySecret("S3curePass!", hashed.hashBase64, hashed.saltBase64))
+        assertFalse(WalletLockManager.verifySecret("WrongPass!", hashed.hashBase64, hashed.saltBase64))
+
+        val shortSalt = Base64.getEncoder().encodeToString(ByteArray(8))
+        val shortHash = Base64.getEncoder().encodeToString(ByteArray(16))
+        assertFalse(WalletLockManager.verifySecret("S3curePass!", hashed.hashBase64, shortSalt))
+        assertFalse(WalletLockManager.verifySecret("S3curePass!", shortHash, hashed.saltBase64))
+    }
+
+    @Test
+    fun parseAndValidatePublicIp_acceptsValidAndRejectsInvalidPayloads() {
+        val validJson = com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("""{"ip":"203.0.113.42"}""")
+        assertTrue(validJson == "203.0.113.42")
+        val validPlain = com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("198.51.100.7\n")
+        assertTrue(validPlain == "198.51.100.7")
+        val validV6 = com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("""{"ip":"2001:db8::1"}""")
+        assertTrue(validV6 == "2001:db8::1")
+
+        assertTrue(com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("""{"ip":"999.0.0.1"}""") == null)
+        assertTrue(com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("""{"ip":"01.02.03.04"}""") == null)
+        assertTrue(com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("<html>Error</html>") == null)
+        assertTrue(com.example.core.network.ExchangeTradingClient.parseAndValidatePublicIp("   ") == null)
+    }
+}

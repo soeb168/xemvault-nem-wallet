@@ -114,28 +114,62 @@ object WalletSecurityAuditor {
             },
         )
 
-        // 9. Quantum address exposure & wallet backup check
+        // 9. Quantum address public-key exposure check (on-chain Shor attack surface)
         val exposedWallets = wallets.filter { !it.publicKey.isNullOrBlank() && it.hasEncryptedKey }
-        val unbackedMnemonicCount = wallets.count { it.hasEncryptedKey && !it.hasMnemonicBackup }
         checks += SecurityCheckItem(
             id = "quantum_address_exposure",
-            title = "Higiene Alamat Kuantum & Cadangan Wallet",
+            title = "Higiene Alamat Kuantum (Kunci Publik)",
             category = "Pasca-Kuantum",
             severity = when {
                 wallets.isEmpty() -> AuditSeverity.PASS
-                exposedWallets.isEmpty() && unbackedMnemonicCount == 0 -> AuditSeverity.PASS
+                exposedWallets.isEmpty() -> AuditSeverity.PASS
                 else -> AuditSeverity.WARN
             },
             summary = when {
-                wallets.isEmpty() -> "Siap membuat wallet baru 24-kata pasca-kuantum"
-                exposedWallets.isNotEmpty() -> "${exposedWallets.size} wallet memiliki kunci publik terbuka di jaringan"
-                else -> "Semua kunci publik terlindung di balik hash alamat RIPEMD160(Keccak256)"
+                wallets.isEmpty() -> "Siap membuat alamat baru 24-kata pasca-kuantum"
+                exposedWallets.isEmpty() -> "Semua kunci publik tersembunyi di balik hash RIPEMD160(Keccak256)"
+                else -> "${exposedWallets.size} wallet aktif pernah mengirim transaksi keluar (kunci publik terbuka)"
             },
-            detail = "Pada NIS1, alamat yang belum pernah mengirim transaksi menyembunyikan kunci publiknya dari serangan Shor. " +
-                "Wallet tanpa cadangan frasa BIP-39: $unbackedMnemonicCount.",
+            detail = if (exposedWallets.isEmpty()) {
+                "Tidak ada wallet bertanda tangan dengan kunci publik terbuka di blockchain NIS1. Simpan saldo jangka panjang di alamat baru yang belum pernah mengirim keluar."
+            } else {
+                val names = exposedWallets.joinToString(", ") { "${it.label} (${NemAddressValidator.shortenAddress(it.address)})" }
+                "Kunci publik permanen tercatat di NIS1 setelah transaksi keluar pertama: $names. " +
+                    "Solusi nyata: buat Alamat Baru Pasca-Kuantum 24-kata, pindahkan saldo, lalu ubah wallet lama menjadi Pantau Saja (Watch-Only)."
+            },
         )
 
-        // 10. Auto-backup isolation
+        // 10. Post-quantum shield & verified offline backup check
+        val unbackedWallets = wallets.filter { it.hasEncryptedKey && (!it.hasMnemonicBackup || !it.pqProtected) }
+        checks += SecurityCheckItem(
+            id = "pq_wallet_backup",
+            title = "Cadangan Wallet Pasca-Kuantum",
+            category = "Pasca-Kuantum",
+            severity = when {
+                wallets.isEmpty() -> AuditSeverity.PASS
+                unbackedWallets.isEmpty() -> AuditSeverity.PASS
+                else -> AuditSeverity.WARN
+            },
+            summary = when {
+                wallets.isEmpty() -> "Belum ada wallet yang perlu dicadangkan"
+                unbackedWallets.isEmpty() -> "Semua wallet terlindungi ML-KEM-1024 + ML-DSA-65 & sudah dicadangkan"
+                else -> "${unbackedWallets.size} wallet belum dilindungi Perisai PQ / belum dikonfirmasi cadangannya"
+            },
+            detail = if (unbackedWallets.isEmpty()) {
+                "Seluruh wallet dengan kunci privat sudah memiliki perlindungan pasca-kuantum & konfirmasi cadangan offline."
+            } else {
+                val names = unbackedWallets.joinToString(", ") {
+                    val missing = buildList {
+                        if (!it.pqProtected) add("Belum PQ-Sealed")
+                        if (!it.hasMnemonicBackup) add("Belum Dicadangkan")
+                    }.joinToString(" & ")
+                    "${it.label} [$missing]"
+                }
+                "Perlu tindakan pada: $names. Gunakan tombol 'Cadangkan & Segel PQ' di bawah untuk membuat cadangan terenkripsi Kyber-1024 + Dilithium-3 dan mengonfirmasi penyimpanan offline."
+            },
+        )
+
+        // 11. Auto-backup isolation
         checks += SecurityCheckItem(
             id = "backup_isolation",
             title = "Isolasi Cloud Backup Android (allowBackup=false)",

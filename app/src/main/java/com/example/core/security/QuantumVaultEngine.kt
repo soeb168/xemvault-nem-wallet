@@ -126,6 +126,15 @@ object QuantumVaultEngine {
         )
     }
 
+    fun sealWithFreshHybridBundle(plaintext: String): Pair<String, PqEnvelope> {
+        val (kybPub, _) = generateKyberKeyPair()
+        val (dilPub, dilPriv) = generateDilithiumKeyPair()
+        val fp = sha3_256(kybPub.encoded, dilPub.encoded)
+        val fingerprintHex = NemCryptoEngine.bytesToHex(fp).take(16).uppercase()
+        val envelope = sealHybrid(plaintext, kybPub, dilPriv)
+        return fingerprintHex to envelope
+    }
+
     fun sealHybrid(
         plaintext: String,
         mlKemPublicKey: MLKEMPublicKeyParameters,

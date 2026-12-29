@@ -31,6 +31,9 @@ data class TradingUiState(
     val isLoadingMarket: Boolean = false,
     val isLoadingAccount: Boolean = false,
     val isSubmittingOrder: Boolean = false,
+    val publicIpAddress: String? = null,
+    val isLoadingPublicIp: Boolean = false,
+    val publicIpError: String? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 ) {
@@ -59,6 +62,7 @@ class ExchangeTradingViewModel(
             }
         }
         refreshMarket()
+        refreshPublicIp()
     }
 
     fun selectExchange(exchange: ExchangeId) {
@@ -99,6 +103,31 @@ class ExchangeTradingViewModel(
                     errorMessage = tickerRes.exceptionOrNull()?.message,
                 )
             }
+        }
+    }
+
+    fun refreshPublicIp() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingPublicIp = true, publicIpError = null) }
+            tradingClient.fetchPublicIp().fold(
+                onSuccess = { ip ->
+                    _uiState.update {
+                        it.copy(
+                            publicIpAddress = ip,
+                            isLoadingPublicIp = false,
+                            publicIpError = null,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingPublicIp = false,
+                            publicIpError = err.message ?: "Gagal memuat alamat IP publik",
+                        )
+                    }
+                },
+            )
         }
     }
 

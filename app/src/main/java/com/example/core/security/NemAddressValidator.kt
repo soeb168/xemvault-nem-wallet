@@ -100,17 +100,8 @@ object NemAddressValidator {
         }
         val host = uri.host
         require(!host.isNullOrBlank()) { "Hostname node tidak valid" }
-        val lowerHost = host.lowercase(Locale.US).trim('[', ']')
-        require(
-            lowerHost != "169.254.169.254" &&
-                lowerHost != "metadata.google.internal" &&
-                lowerHost != "localhost" &&
-                lowerHost != "0.0.0.0" &&
-                lowerHost != "::1" &&
-                !lowerHost.endsWith(".local") &&
-                !lowerHost.endsWith(".internal") &&
-                !isPrivateOrLoopbackIpv4(lowerHost)
-        ) {
+        require(uri.rawUserInfo == null) { "URL node tidak boleh mengandung kredensial user:pass@" }
+        require(!isBlockedHost(host)) {
             "Alamat jaringan internal atau loopback tidak diizinkan"
         }
         val port = uri.port
@@ -122,14 +113,52 @@ object NemAddressValidator {
         "$scheme://$host$portPart$path"
     }
 
+    /**
+     * Blocks loopback, link-local, metadata, private LAN, IPv6-mapped IPv4,
+     * and non-canonical decimal/hex/octal IPv4 hostnames.
+     */
+    fun isBlockedHost(rawHost: String): Boolean {
+        val lowerHost = rawHost.trim().lowercase(Locale.US).trim('[', ']')
+        if (lowerHost.isEmpty()) return true
+        if (
+            lowerHost == "localhost" ||
+            lowerHost == "metadata.google.internal" ||
+            lowerHost == "169.254.169.254" ||
+            lowerHost == "0.0.0.0" ||
+            lowerHost == "::" ||
+            lowerHost == "::1" ||
+            lowerHost.endsWith(".local") ||
+            lowerHost.endsWith(".internal")
+        ) {
+            return true
+        }
+        // IPv6 literals (loopback expanded, link-local fe80::/10, ULA fc00::/7, IPv4-mapped ::ffff:a.b.c.d)
+        if (lowerHost.contains(':')) {
+            val mappedIpv4 = Regex("^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$").find(lowerHost)?.groupValues?.get(1)
+            if (mappedIpv4 != null) return isPrivateOrLoopbackIpv4(mappedIpv4)
+            if (lowerHost.startsWith("::ffff:")) return true
+            if (lowerHost.startsWith("fe8") || lowerHost.startsWith("fe9") || lowerHost.startsWith("fea") || lowerHost.startsWith("feb")) return true
+            if (lowerHost.startsWith("fc") || lowerHost.startsWith("fd")) return true
+            if (lowerHost.replace(":", "").all { it == '0' } || lowerHost.matches(Regex("^0+(:0+)*:0*1$"))) return true
+            return false
+        }
+        // Reject integer/hex/octal shorthand IPv4 encodings (e.g., 2130706433, 0x7f000001)
+        if (lowerHost.startsWith("0x") || lowerHost.all { it.isDigit() }) return true
+        if (isPrivateOrLoopbackIpv4(lowerHost)) return true
+        return false
+    }
+
     private fun isPrivateOrLoopbackIpv4(host: String): Boolean {
         val parts = host.split('.')
         if (parts.size != 4) return false
+        // Flag octal-prefixed segments (e.g., 0177.0.0.1) as unsafe
+        if (parts.any { it.length > 1 && it.startsWith("0") }) return true
         val octets = parts.map { it.toIntOrNull() ?: return false }
         if (octets.any { it !in 0..255 }) return false
         val (a, b) = octets[0] to octets[1]
         return a == 127 ||
             a == 10 ||
+            (a == 100 && b in 64..127) ||
             (a == 169 && b == 254) ||
             (a == 192 && b == 168) ||
             (a == 172 && b in 16..31) ||
@@ -139,15 +168,25 @@ object NemAddressValidator {
     private val ALLOWED_EXCHANGE_HOSTS = setOf("api.poloniex.com", "api.gateio.ws")
 
     fun validateExchangeUrl(rawUrl: String): Result<String> = runCatching {
-        val uri = URI(rawUrl.trim())
+        val trimmed = rawUrl.trim()
+        require(!trimmed.any { it.isWhitespace() || it.isISOControl() }) {
+            "URL exchange tidak valid"
+        }
+        val uri = URI(trimmed)
         require(uri.scheme?.equals("https", ignoreCase = true) == true) {
             "API exchange wajib menggunakan HTTPS"
+        }
+        require(uri.rawUserInfo == null) {
+            "URL exchange tidak boleh mengandung kredensial user:pass@"
+        }
+        require(uri.port == -1 || uri.port == 443) {
+            "Port API exchange harus 443 (HTTPS standar)"
         }
         val host = uri.host?.lowercase(Locale.US)
         require(host != null && host in ALLOWED_EXCHANGE_HOSTS) {
             "Host exchange tidak termasuk allowlist resmi"
         }
-        rawUrl.trim()
+        trimmed
     }
 
     fun isSecureHttps(url: String): Boolean = url.trim().startsWith("https://", ignoreCase = true)

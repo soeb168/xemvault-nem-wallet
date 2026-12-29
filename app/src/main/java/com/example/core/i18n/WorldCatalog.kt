@@ -126,8 +126,43 @@ object WorldCatalog {
         "SAR" to "﷼",
     )
 
-    fun findLanguage(code: String): WorldLanguage =
-        languages.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: languages.first()
+    /**
+     * Maps the device's system Locale to the best matching supported language code.
+     * Falls back to "en" if the device language is not in the catalog.
+     */
+    fun resolveDeviceLanguageCode(locale: Locale = Locale.getDefault()): String {
+        val rawLang = locale.language.lowercase(Locale.US).let {
+            when (it) {
+                "in" -> "id" // legacy Java code for Indonesian
+                "iw" -> "he" // legacy Java code for Hebrew
+                "ji" -> "yi" // legacy Java code for Yiddish
+                else -> it
+            }
+        }
+        val country = locale.country.uppercase(Locale.US)
+        val script = locale.script
+        val candidateTag = when {
+            rawLang == "zh" && (script.equals("Hant", true) || country in setOf("TW", "HK", "MO")) -> "zh-TW"
+            rawLang == "pt" && country == "BR" -> "pt-BR"
+            country.isNotBlank() -> "$rawLang-$country"
+            else -> rawLang
+        }
+        val exactMatch = languages.firstOrNull { it.code.equals(candidateTag, ignoreCase = true) }
+        if (exactMatch != null) return exactMatch.code
+        val baseMatch = languages.firstOrNull { it.code.equals(rawLang, ignoreCase = true) }
+        return baseMatch?.code ?: "en"
+    }
+
+    fun findLanguage(code: String): WorldLanguage {
+        val effective = if (code.isBlank() || code.equals("SYSTEM", ignoreCase = true)) {
+            resolveDeviceLanguageCode()
+        } else {
+            code
+        }
+        return languages.firstOrNull { it.code.equals(effective, ignoreCase = true) }
+            ?: languages.firstOrNull { it.code.equals("en", ignoreCase = true) }
+            ?: languages.first()
+    }
 
     /**
      * Builds the full list of ISO 4217 world currencies, prioritizing popular currencies

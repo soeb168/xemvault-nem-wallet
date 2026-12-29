@@ -11,7 +11,10 @@ import com.example.core.data.ServiceFeeLogEntity
 import com.example.core.data.TransactionEntity
 import com.example.core.data.VaultPreferences
 import com.example.core.data.WalletAccountEntity
+import com.example.core.data.PostQuantumBackupBundle
 import com.example.core.data.XemRepository
+import com.example.core.network.ContactSheetClient
+import com.example.core.network.ContactSubmitResult
 import com.example.core.network.MarketPriceClient
 import com.example.core.security.SecurityAuditReport
 import com.example.core.security.WalletLockManager
@@ -98,6 +101,7 @@ data class XemUiState(
 class XemViewModel(
     private val repository: XemRepository,
     private val marketPriceClient: MarketPriceClient = MarketPriceClient(),
+    private val contactSheetClient: ContactSheetClient = ContactSheetClient(),
 ) : ViewModel() {
 
     private val syncStateFlow = MutableStateFlow<SyncState>(SyncState.Idle)
@@ -401,6 +405,7 @@ class XemViewModel(
                             "Wallet ${wallet.label} ditambahkan (Pantau on-chain)"
                     }
                     _messages.emit(msg)
+                    runDeepSecurityAudit(silent = true)
                     onDone(true, msg)
                 },
                 onFailure = { err ->
@@ -415,6 +420,7 @@ class XemViewModel(
     fun switchWallet(address: String) {
         viewModelScope.launch {
             repository.switchWallet(address)
+            runDeepSecurityAudit(silent = true)
             _messages.emit("Wallet aktif diganti")
         }
     }
@@ -422,6 +428,7 @@ class XemViewModel(
     fun deleteWallet(address: String) {
         viewModelScope.launch {
             repository.deleteWallet(address)
+            runDeepSecurityAudit(silent = true)
             _messages.emit("Wallet dihapus dari perangkat")
         }
     }
@@ -752,8 +759,149 @@ class XemViewModel(
     fun setScreenShield(enabled: Boolean) {
         viewModelScope.launch {
             repository.setScreenShieldEnabled(enabled)
+            runDeepSecurityAudit(silent = true)
             _messages.emit(
                 if (enabled) "Pelindung layar anti-screenshot aktif" else "Pelindung layar dimatikan"
+            )
+        }
+    }
+
+    fun setTxNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setTxNotificationsEnabled(enabled)
+            _messages.emit(
+                if (enabled) "Notifikasi transaksi XEM diaktifkan" else "Notifikasi transaksi XEM dinonaktifkan"
+            )
+        }
+    }
+
+    fun setTxNotificationSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setTxNotificationSoundEnabled(enabled)
+            _messages.emit(
+                if (enabled) "Suara notifikasi transaksi aktif" else "Notifikasi transaksi mode senyap"
+            )
+        }
+    }
+
+    fun sendTestNotification(onDone: ((Boolean) -> Unit)? = null) {
+        viewModelScope.launch {
+            val sent = repository.sendTestNotification()
+            _messages.emit(
+                if (sent) {
+                    "Notifikasi percobaan dikirim dengan logo NEM!"
+                } else {
+                    "Izin notifikasi belum aktif — aktifkan izin notifikasi di perangkat."
+                }
+            )
+            onDone?.invoke(sent)
+        }
+    }
+
+    fun saveContactSheetUrl(url: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        val clean = url.trim()
+        if (clean.isEmpty()) {
+            viewModelScope.launch {
+                repository.setContactSheetUrl("")
+                onDone(true, "URL dikembalikan ke link Google Sheet bawaan")
+            }
+            return
+        }
+        val valid = ContactSheetClient.validateHttpsUrl(clean)
+        valid.fold(
+            onSuccess = { safeUrl ->
+                viewModelScope.launch {
+                    repository.setContactSheetUrl(safeUrl)
+                    val msg = "Link Google Sheet disimpan"
+                    _messages.emit(msg)
+                    onDone(true, msg)
+                }
+            },
+            onFailure = { err ->
+                onDone(false, err.message ?: "Link tidak valid")
+            },
+        )
+    }
+
+    fun submitContactMessage(
+        sheetUrl: String,
+        name: String,
+        contact: String,
+        message: String,
+        onResult: (Result<ContactSubmitResult>) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val state = uiState.value
+            val cleanUrl = sheetUrl.trim().ifBlank { state.preferences.contactSheetUrl }
+            val result = contactSheetClient.submitMessage(
+                rawUrl = cleanUrl,
+                senderName = name,
+                senderContact = contact,
+                message = message,
+                languageCode = state.preferences.languageCode,
+                network = state.preferences.selectedNetwork,
+                appVersion = "1.0",
+            )
+            result.onSuccess {
+                repository.setContactSheetUrl(cleanUrl)
+            }
+            onResult(result)
+        }
+    }
+
+    fun preparePostQuantumBackup(
+        address: String,
+        onResult: (Result<PostQuantumBackupBundle>) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.Default) {
+                repository.preparePostQuantumBackup(address)
+            }
+            onResult(res)
+        }
+    }
+
+    fun confirmPostQuantumBackup(
+        address: String,
+        pqFingerprint: String,
+        onDone: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        viewModelScope.launch {
+            val res = repository.confirmPostQuantumBackup(address, pqFingerprint)
+            res.fold(
+                onSuccess = {
+                    val msg = "Cadangan pasca-kuantum terkonfirmasi & Perisai PQ aktif"
+                    _messages.emit(msg)
+                    runDeepSecurityAudit(silent = true)
+                    onDone(true, msg)
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Gagal menyimpan status cadangan PQ"
+                    _messages.emit(msg)
+                    onDone(false, msg)
+                },
+            )
+        }
+    }
+
+    fun convertWalletToWatchOnly(
+        address: String,
+        onDone: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        viewModelScope.launch {
+            val res = repository.convertWalletToWatchOnly(address)
+            res.fold(
+                onSuccess = {
+                    val msg = "Kunci lokal dihapus. Wallet kini mode Pantau Saja (Watch-Only)."
+                    _messages.emit(msg)
+                    runDeepSecurityAudit(silent = true)
+                    onDone(true, msg)
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Gagal mengubah wallet ke mode pantau"
+                    _messages.emit(msg)
+                    onDone(false, msg)
+                },
             )
         }
     }
@@ -894,7 +1042,7 @@ class XemViewModel(
         }
     }
 
-    fun runDeepSecurityAudit() {
+    fun runDeepSecurityAudit(silent: Boolean = false) {
         if (isAuditingFlow.value) return
         viewModelScope.launch {
             isAuditingFlow.value = true
@@ -903,17 +1051,20 @@ class XemViewModel(
             }
             auditReportFlow.value = report
             isAuditingFlow.value = false
-            _messages.emit("Audit keamanan selesai: Skor ${report.score}/100 (${report.passCount} lolos)")
+            if (!silent) {
+                _messages.emit("Audit keamanan selesai: Skor ${report.score}/100 (${report.passCount} lolos)")
+            }
         }
     }
 
     class Factory(
         private val repository: XemRepository,
         private val marketPriceClient: MarketPriceClient = MarketPriceClient(),
+        private val contactSheetClient: ContactSheetClient = ContactSheetClient(),
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return XemViewModel(repository, marketPriceClient) as T
+            return XemViewModel(repository, marketPriceClient, contactSheetClient) as T
         }
     }
 }
