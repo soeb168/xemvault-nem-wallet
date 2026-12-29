@@ -48,9 +48,19 @@ jobs:
           SDKMANAGER=$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
           if [ -n "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;37.0.0" || echo "Note: could not pre-install android-37.0 via sdkmanager; Gradle will attempt auto-download"
+            if ! "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;37.0.0"; then
+              echo "Retrying API 37 install with beta/preview channel..."
+              "$SDKMANAGER" --channel=1 --install "platforms;android-37.0" "build-tools;37.0.0" || echo "Note: could not pre-install android-37.0 via sdkmanager; Gradle will attempt auto-download"
+            fi
           else
             echo "Warning: sdkmanager not found; continuing with preinstalled SDK"
+          fi
+
+      - name: Ensure .env.example exists
+        run: |
+          if [ ! -f .env.example ]; then
+            printf '# Optional environment variables for XemVault\n' > .env.example
+            echo "Created fallback .env.example for Secrets Gradle Plugin"
           fi
 
       - name: Prepare debug keystore
@@ -80,6 +90,7 @@ jobs:
           gradle-version: "9.3.1"
 
       - name: Build Debug APK
+        id: build_apk
         run: |
           set -o pipefail
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
@@ -92,22 +103,44 @@ jobs:
           $GRADLE_CMD :app:assembleDebug --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-build.log
 
       - name: Show build failure summary
-        if: failure()
+        if: failure() && steps.build_apk.outcome == 'failure'
         run: |
           {
-            echo "### Build Failure Details"
+            echo "### Build APK Failure Details"
             echo '```text'
-            tail -n 60 /tmp/gradle-build.log || echo "No build log found"
+            tail -n 80 /tmp/gradle-build.log || echo "No build log found"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run unit tests
+        id: unit_tests
         run: |
+          set -o pipefail
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            ./gradlew :app:testDebugUnitTest --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+            chmod +x gradlew
+            GRADLE_CMD="./gradlew"
           else
-            gradle :app:testDebugUnitTest --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+            GRADLE_CMD="gradle"
           fi
+          $GRADLE_CMD :app:testDebugUnitTest --no-daemon --stacktrace "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/gradle-test.log
+
+      - name: Show unit test failure summary
+        if: failure() && steps.unit_tests.outcome == 'failure'
+        run: |
+          {
+            echo "### Unit Test Failure Details"
+            echo '```text'
+            tail -n 80 /tmp/gradle-test.log || echo "No test log found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unit test report on failure
+        if: failure() && steps.unit_tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
 
       - name: Rename APK for easy download
         run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.2.0.apk
