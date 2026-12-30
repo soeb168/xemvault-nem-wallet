@@ -861,7 +861,7 @@ class XemViewModel(
                 message = message,
                 languageCode = state.preferences.languageCode,
                 network = state.preferences.selectedNetwork,
-                appVersion = "1.0",
+                appVersion = BuildConfig.VERSION_NAME,
             )
             result.onSuccess {
                 repository.setContactSheetUrl(cleanUrl)

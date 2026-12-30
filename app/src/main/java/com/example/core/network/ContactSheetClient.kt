@@ -34,7 +34,14 @@ class ContactSheetClient {
         .readTimeout(12_000, TimeUnit.MILLISECONDS)
         .writeTimeout(10_000, TimeUnit.MILLISECONDS)
         .followRedirects(true)
-        .followSslRedirects(true)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            val hopUrl = chain.request().url.toString()
+            validateHttpsUrl(hopUrl).getOrElse { err ->
+                throw java.io.IOException(err.message ?: "URL redirect tidak diizinkan.")
+            }
+            chain.proceed(chain.request())
+        }
         .build()
 
     companion object {

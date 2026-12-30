@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag versi untuk GitHub Release (contoh: v1.3.0)"
+        description: "Tag versi untuk GitHub Release (contoh: v1.3.1)"
         required: false
-        default: "v1.3.0"
+        default: "v1.3.1"
       publish_release:
         description: "Terbitkan APK ke halaman GitHub Releases"
         required: false
@@ -143,13 +143,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Rename APK for easy download
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.3.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.3.1.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: XemVault-debug-apk
-          path: app/build/outputs/apk/debug/XemVault-v1.3.0.apk
+          path: app/build/outputs/apk/debug/XemVault-v1.3.1.apk
           retention-days: 30
           if-no-files-found: error
 
@@ -157,26 +157,26 @@ jobs:
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.3.0' }}
-          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.3.0' }}
+          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.3.1' }}
+          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.3.1' }}
           body: |
-            Rilis baru **XemVault v1.3.0** (di atas rilis `v1.2.0`) dengan pemantauan jaringan real & penjelajah blok lengkap:
-            - **Pantau Kegiatan Real Jaringan NEM** langsung di menu Explorer: tinggi blok live, rata-rata waktu blok, jumlah transaksi, volume XEM, total fee jaringan, harvester aktif, skor rantai, dan auto-refresh LIVE setiap 20 detik.
-            - **Explorer Blok & Transaksi Lengkap Real On-Chain**: menampilkan daftar 8 blok terbaru beserta **seluruh transaksi lengkap di dalam setiap blok** (tipe transaksi, pengirim, penerima, jumlah XEM, lampiran Mosaic, fee, pesan teks/terenkripsi, waktu, dan salin hash/signature).
-            - Pencarian **Blok** & **TX Hash** kini juga menampilkan detail transaksi lengkap langsung dari node NIS1 aktif.
-            - Menghapus peringatan kuning *Higiene Alamat Kuantum* dari Audit Keamanan dan mempertahankan pilihan frasa BIP-39 **12 / 24 kata**.
-            - Kolom **Traktir Kopi** diperkecil/diringkas dan dipindahkan agar hanya tampil di menu **Pengaturan**.
+            Rilis pembaruan **XemVault v1.3.1** (di atas rilis `v1.3.0`) dengan penguatan keamanan & akurasi versi:
+            - **Proteksi Redirect HTTPS Ketat:** menutup downgrade `HTTPS → HTTP` dan menambahkan pemeriksaan ulang URL pada setiap lompatan redirect di klien kontak (`ContactSheetClient`) dan pemindai node (`NemScanNodeFetcher`).
+            - **Validasi URL Node di Klien NIS1:** menonaktifkan redirect otomatis dan memvalidasi setiap permintaan node di `NemNisClient` agar tidak bisa dialihkan ke alamat jaringan internal.
+            - **Pengerasan Validasi Hostname:** menutup variasi bypass titik akhir hostname (`localhost.`, `metadata.google.internal.`, `.local.`) di `NemAddressValidator`.
+            - **Sinkronisasi Versi & Build:** menambahkan `.env.example` untuk konfigurasi Secrets Gradle Plugin serta melaporkan `BuildConfig.VERSION_NAME` yang akurat pada form *Hubungi Kami*.
+            - Mempertahankan seluruh fitur `v1.3.0` (Explorer blok & transaksi real on-chain, pemantauan kegiatan jaringan live, BIP-39 12/24 kata, dan menu Pengaturan ringkas).
 
             ### Hasil Uji & Keamanan Aplikasi
             **36 dari 36 unit & uji keamanan LOLOS (0 gagal, 0 error)**, termasuk uji kriptografi NEM (`NemCryptoEngineTest`), keamanan mendalam (`WalletSecurityDeepTest`), dan pengerasan (`SecurityHardeningTest`).
 
             **Yang sudah aman di aplikasi ini:**
-            - **Penyimpanan kunci:** *private key* dienkripsi lokal dengan **Android Keystore AES-256-GCM** (IV acak unik, buffer memori dibersihkan setelah dipakai).
+            - **Penyimpanan kunci:** *private key* dan API key exchange dienkripsi lokal dengan **Android Keystore AES-256-GCM** (IV acak unik, buffer memori dibersihkan setelah dipakai).
             - **Tidak ada kebocoran log / cloud:** tidak ditemukan satu pun `Log` / `println` di kode aplikasi, `allowBackup="false"` aktif, dan database `xemvault.db` serta `datastore` diblokir dari cloud backup maupun transfer perangkat.
             - **Tanda tangan lokal & anti-tangkapan layar:** transaksi ditandatangani langsung di HP (kunci pribadi tidak pernah dikirim ke node), dan pelindung layar `FLAG_SECURE` aktif secara default.
 
             **Catatan jujur agar pemakaian tetap aman:**
             - **Selalu pakai node HTTPS (`:7891`):** konfigurasi jaringan memang masih mengizinkan HTTP (`:7890`) untuk node fallback NIS1, jadi tetap pilih node SSL/TLS di menu Node (meski kunci pribadi tetap tidak pernah dikirim).
             - **Wajib menyimpan cadangan offline:** karena ini *hot wallet* (dompet panas) non-kustodial, pastikan frasa **12/24 kata** (+ kata sandi tambahan jika dipakai) dicatat di kertas/offline dan aktifkan kunci aplikasi (PIN/Pola/Biometrik).
-          files: app/build/outputs/apk/debug/XemVault-v1.3.0.apk
+          files: app/build/outputs/apk/debug/XemVault-v1.3.1.apk
           make_latest: "true"

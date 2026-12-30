@@ -88,6 +88,15 @@ class NemNisClient {
         .connectTimeout(4_500, TimeUnit.MILLISECONDS)
         .readTimeout(6_000, TimeUnit.MILLISECONDS)
         .writeTimeout(6_000, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addInterceptor { chain ->
+            val reqUrl = chain.request().url.toString()
+            com.example.core.security.NemAddressValidator.validateNodeUrl(reqUrl).getOrElse { err ->
+                throw IOException(err.message ?: "URL node tidak diizinkan")
+            }
+            chain.proceed(chain.request())
+        }
         .retryOnConnectionFailure(true)
         .build()
 

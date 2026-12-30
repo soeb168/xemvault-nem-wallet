@@ -27,6 +27,9 @@ class SecurityHardeningTest {
             "http://0177.0.0.1:7890",
             "http://100.64.0.1:7890",
             "http://metadata.google.internal:7890",
+            "http://metadata.google.internal.:7890",
+            "http://localhost.:7890",
+            "https://printer.local.:7891",
             "https://api.poloniex.com@evil.example:7891",
         )
         for (url in blocked) {

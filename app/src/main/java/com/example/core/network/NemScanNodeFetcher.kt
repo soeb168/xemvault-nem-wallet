@@ -30,6 +30,14 @@ class NemScanNodeFetcher {
     private val client = OkHttpClient.Builder()
         .connectTimeout(4_500, TimeUnit.MILLISECONDS)
         .readTimeout(6_000, TimeUnit.MILLISECONDS)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            val hopUrl = chain.request().url.toString()
+            NemAddressValidator.validateNodeUrl(hopUrl).getOrElse { err ->
+                throw java.io.IOException(err.message ?: "URL redirect node tidak diizinkan")
+            }
+            chain.proceed(chain.request())
+        }
         .retryOnConnectionFailure(true)
         .build()
 

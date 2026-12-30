@@ -118,7 +118,7 @@ object NemAddressValidator {
      * and non-canonical decimal/hex/octal IPv4 hostnames.
      */
     fun isBlockedHost(rawHost: String): Boolean {
-        val lowerHost = rawHost.trim().lowercase(Locale.US).trim('[', ']')
+        val lowerHost = rawHost.trim().lowercase(Locale.US).trim('[', ']').trimEnd('.')
         if (lowerHost.isEmpty()) return true
         if (
             lowerHost == "localhost" ||
