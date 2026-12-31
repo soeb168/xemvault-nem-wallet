@@ -46,6 +46,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -114,6 +116,7 @@ fun XemVaultApp(
     var transferInitialTab by remember { mutableIntStateOf(0) }
     var isUnlocked by rememberSaveable { mutableStateOf(false) }
     var auditIsAutoGate by rememberSaveable { mutableStateOf(false) }
+    var autoAuditRequestedAtMs by rememberSaveable { mutableLongStateOf(0L) }
     var pendingAutoAuditOnResume by rememberSaveable { mutableStateOf(false) }
     var initialAutoAuditShown by rememberSaveable { mutableStateOf(false) }
 
@@ -173,13 +176,32 @@ fun XemVaultApp(
         }
     }
 
-    // Auto-show Security Audit on initial wallet open when unlocked (or lock disabled)
+    // Auto-run Security Audit on initial wallet open when unlocked (or lock disabled)
     LaunchedEffect(uiState.preferences.walletLockEnabled, isUnlocked) {
         if ((!uiState.preferences.walletLockEnabled || isUnlocked) && !initialAutoAuditShown) {
             initialAutoAuditShown = true
             auditIsAutoGate = true
+            autoAuditRequestedAtMs = System.currentTimeMillis()
             subScreen = VaultSubScreen.SECURITY_AUDIT
             viewModel.runDeepSecurityAudit(silent = true)
+        }
+    }
+
+    // Automatically enter Wallet (Dompet) when auto-gate security audit reaches 100/100 with zero failures
+    LaunchedEffect(subScreen, auditIsAutoGate, uiState.isAuditing, uiState.auditReport, autoAuditRequestedAtMs) {
+        val report = uiState.auditReport
+        if (
+            subScreen == VaultSubScreen.SECURITY_AUDIT &&
+            auditIsAutoGate &&
+            !uiState.isAuditing &&
+            report != null &&
+            report.testedAtMs >= autoAuditRequestedAtMs &&
+            report.score >= 100 &&
+            report.failCount == 0
+        ) {
+            auditIsAutoGate = false
+            subScreen = VaultSubScreen.NONE
+            currentTab = VaultDestination.WALLET
         }
     }
 
@@ -203,6 +225,7 @@ fun XemVaultApp(
                         pendingAutoAuditOnResume = false
                         if (!uiState.preferences.walletLockEnabled || isUnlocked) {
                             auditIsAutoGate = true
+                            autoAuditRequestedAtMs = System.currentTimeMillis()
                             subScreen = VaultSubScreen.SECURITY_AUDIT
                             viewModel.runDeepSecurityAudit(silent = true)
                         }
@@ -243,6 +266,7 @@ fun XemVaultApp(
                     pendingAutoAuditOnResume = false
                     initialAutoAuditShown = true
                     auditIsAutoGate = true
+                    autoAuditRequestedAtMs = System.currentTimeMillis()
                     subScreen = VaultSubScreen.SECURITY_AUDIT
                     viewModel.runDeepSecurityAudit(silent = true)
                 },
@@ -280,7 +304,14 @@ fun XemVaultApp(
                                             contentDescription = destLabel,
                                         )
                                     },
-                                    label = { Text(destLabel, style = MaterialTheme.typography.labelMedium) },
+                                    label = {
+                                        Text(
+                                            text = destLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                     modifier = Modifier.testTag(dest.tag),
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -339,6 +370,7 @@ fun XemVaultApp(
                             onSwitchWallet = { address ->
                                 viewModel.switchWallet(address)
                                 auditIsAutoGate = true
+                                autoAuditRequestedAtMs = System.currentTimeMillis()
                                 subScreen = VaultSubScreen.SECURITY_AUDIT
                             },
                             onRenameWallet = viewModel::renameWallet,
@@ -472,6 +504,7 @@ fun XemVaultApp(
                                 onSwitchWallet = { address ->
                                     viewModel.switchWallet(address)
                                     auditIsAutoGate = true
+                                    autoAuditRequestedAtMs = System.currentTimeMillis()
                                     subScreen = VaultSubScreen.SECURITY_AUDIT
                                 },
                                 onRenameWallet = viewModel::renameWallet,

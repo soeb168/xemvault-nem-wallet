@@ -361,8 +361,9 @@ class XemRepository(
     }
 
     /**
-     * Automatically fetches active HTTP & HTTPS NEM NIS1 nodes from nemscan.io
-     * and reachable peer-list endpoints, probes them in parallel, and stores them locally.
+     * Automatically fetches active HTTP & HTTPS NEM NIS1 nodes from
+     * https://soeb168.github.io/ScanXemVault/ and reachable peer-list endpoints,
+     * probes them in parallel, and stores them locally.
      */
     suspend fun discoverNodesFromNemScan(): NodeDiscoverySummary = coroutineScope {
         ensureSeedNodes()
@@ -385,7 +386,7 @@ class XemRepository(
                 onlineCount = 0,
                 httpsCount = 0,
                 httpCount = 0,
-                message = "Tidak ada node baru ditemukan dari nemscan.io / peer-list saat ini.",
+                message = "Tidak ada node baru ditemukan dari ScanXemVault / peer-list saat ini.",
             )
         }
 
@@ -411,8 +412,8 @@ class XemRepository(
                 lastCheckedMs = nowMs,
                 statusMessage = probe.statusMessage,
             )
-            // Keep online nodes and also keep nemscan.io/nodewatch-advertised entries for user visibility
-            if (probe.online || cand.source == "nemscan.io" || cand.source == "nodewatch") {
+            // Keep online nodes and ScanXemVault-advertised entries for user visibility
+            if (probe.online || cand.source == com.example.core.network.NemScanNodeFetcher.SOURCE_LABEL) {
                 val existing = nodeDao.getByUrl(cand.url)
                 if (existing == null || !existing.isCustom) {
                     nodeDao.upsert(
@@ -431,9 +432,9 @@ class XemRepository(
         val httpsCount = onlineEntities.count { it.isTls }
         val httpCount = onlineEntities.count { !it.isTls }
         val msg = if (onlineEntities.isNotEmpty()) {
-            "nemscan.io: ${onlineEntities.size} node aktif ($httpsCount HTTPS, $httpCount HTTP) ditambahkan"
+            "ScanXemVault: ${onlineEntities.size} node aktif ($httpsCount HTTPS, $httpCount HTTP) ditambahkan"
         } else {
-            "Diperiksa ${discovered.size} node dari nemscan.io — belum ada yang merespon"
+            "Diperiksa ${discovered.size} node dari ScanXemVault — belum ada yang merespon"
         }
         NodeDiscoverySummary(
             discoveredCount = discovered.size,
@@ -442,6 +443,12 @@ class XemRepository(
             httpCount = httpCount,
             message = msg,
         )
+    }
+
+    suspend fun fetchScanXemVaultExplorerSnapshot(
+        network: String = "MAINNET",
+    ): com.example.core.network.ScanXemVaultExplorerSnapshot {
+        return nemScanFetcher.fetchExplorerSnapshot(network = network)
     }
 
     suspend fun saveContact(

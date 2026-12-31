@@ -16,6 +16,8 @@ sealed interface ParsedNemQr {
         val address: String,
         val label: String?,
         val network: NemNetwork,
+        val amountMicro: Long = 0L,
+        val message: String = "",
     ) : ParsedNemQr
 
     data class PlainPrivateKey(
@@ -37,7 +39,7 @@ sealed interface ParsedNemQr {
 
 /**
  * Enhanced parser & decryptor for NEM PC NanoWallet QR exports:
- * - Type 1 / Type 2 JSON: {"v":2,"type":2,"data":{"addr":"N...","name":"...","amount":0}}
+ * - Type 1 / Type 2 JSON: {"v":2,"type":2,"data":{"addr":"N...","name":"...","amount":0,"msg":""}}
  * - Type 3 JSON: {"v":2,"type":3,"data":{"name":"...","priv_key":"...","salt":"..."}}
  *   (also tolerates alternate field names like address, privateKey, encPrivKey, networkId)
  * - Raw 40-char NEM address (with or without hyphens/spaces, N... / T...)
@@ -76,10 +78,24 @@ object NemQrParser {
                     type == 1 || type == 2 || (type == -1 && (data.containsKey("addr") || data.containsKey("address")) && !data.containsKey("priv_key")) -> {
                         val rawAddr = (data["addr"] as? String) ?: (data["address"] as? String) ?: ""
                         val addr = NemAddressValidator.normalizeAddress(rawAddr)
-                        val name = ((data["name"] as? String) ?: (data["label"] as? String))?.takeIf { it.isNotBlank() }
+                        val name = ((data["name"] as? String) ?: (data["label"] as? String))
+                            ?.replace(Regex("[\\p{Cntrl}]"), "")
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.take(64)
                         val net = NemAddressValidator.detectNetwork(addr)
                             ?: return@runCatching ParsedNemQr.Invalid("Alamat NEM di dalam QR tidak valid.")
-                        ParsedNemQr.AddressOnly(addr, name, net)
+                        val amountMicro = when (val rawAmt = data["amount"]) {
+                            is Number -> rawAmt.toLong().takeIf { it in 1L..9_000_000_000_000_000L } ?: 0L
+                            is String -> rawAmt.trim().toLongOrNull()?.takeIf { it in 1L..9_000_000_000_000_000L } ?: 0L
+                            else -> 0L
+                        }
+                        val msg = ((data["msg"] as? String) ?: (data["message"] as? String))
+                            ?.replace(Regex("[\\p{Cntrl}]"), "")
+                            ?.trim()
+                            ?.take(256)
+                            .orEmpty()
+                        ParsedNemQr.AddressOnly(addr, name, net, amountMicro = amountMicro, message = msg)
                     }
                     // Encrypted Private Key export from NanoWallet PC (type 3)
                     type == 3 || (data.containsKey("priv_key") || data.containsKey("enc_priv") || data.containsKey("encryptedPrivateKey")) -> {

@@ -49,9 +49,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.data.NodeEntity
+import com.example.core.network.NemScanNodeFetcher
 import com.example.ui.SyncState
 import com.example.ui.XemUiState
 import com.example.ui.components.InfoTag
@@ -102,7 +105,16 @@ fun NodesScreen(
 ) {
     var selectedFilter by remember { mutableStateOf("SEMUA") }
     var showAddNodeSheet by remember { mutableStateOf(false) }
+    var autoFetchedScanXemVault by rememberSaveable { mutableStateOf(false) }
     val isScanning = uiState.syncState is SyncState.Scanning
+
+    // Automatically discover nodes from https://soeb168.github.io/ScanXemVault/ when entering Nodes menu
+    LaunchedEffect(Unit) {
+        if (!autoFetchedScanXemVault && !isScanning) {
+            autoFetchedScanXemVault = true
+            onDiscoverFromNemScan()
+        }
+    }
 
     val filteredNodes = remember(uiState.nodes, selectedFilter) {
         val base = when (selectedFilter) {
@@ -274,7 +286,7 @@ fun NodesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
-                            .testTag("discover_nemscan_nodes_btn"),
+                            .testTag("discover_scanxemvault_nodes_btn"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -290,8 +302,15 @@ fun NodesScreen(
                             Icon(Icons.Rounded.AutoMode, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text("Ambil Otomatis Node HTTP/HTTPS (nemscan.io)")
+                        Text("Ambil Otomatis Node (ScanXemVault)")
                     }
+                    Text(
+                        text = "Sumber otomatis: ${NemScanNodeFetcher.SCAN_XEM_VAULT_BASE_URL}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     OutlinedButton(
                         onClick = onScanNodes,
                         enabled = !isScanning,

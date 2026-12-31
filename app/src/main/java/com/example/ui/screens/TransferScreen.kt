@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -71,6 +72,8 @@ import com.example.ui.XemUiState
 import com.example.ui.components.ContactsSheetContent
 import com.example.ui.components.LatencyPill
 import com.example.ui.components.OfflineSigningCard
+import com.example.ui.components.RecipientQrScannerSheetContent
+import com.example.ui.components.RecipientScanMode
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SecurityBadge
 import com.example.ui.components.VaultCard
@@ -118,8 +121,8 @@ fun TransferScreen(
         ) {
             item {
                 SectionHeader(
-                    title = "Transaksi XEM Aman",
-                    subtitle = "Validasi alamat, pilih kontak, & hitung biaya NIS1",
+                    title = "Kirim / Terima XEM",
+                    subtitle = "Kirim, terima QR, tambah kontak & scan barcode aman",
                 )
             }
 
@@ -210,7 +213,7 @@ private fun SegmentedTransferTabs(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(modifier = Modifier.padding(4.dp)) {
-            listOf(0 to "Kirim", 1 to "Terima QR").forEach { (idx, title) ->
+            listOf(0 to "Kirim", 1 to "Terima").forEach { (idx, title) ->
                 val active = selectedTab == idx
                 Surface(
                     modifier = Modifier
@@ -263,6 +266,9 @@ private fun SendAndAnnounceSection(
     var showContactsSheet by remember { mutableStateOf(false) }
     var contactsStartAddMode by remember { mutableStateOf(false) }
     var contactsPrefillAddr by remember { mutableStateOf("") }
+    var contactsPrefillName by remember { mutableStateOf("") }
+    var showQrScannerSheet by remember { mutableStateOf(false) }
+    var qrScanInitialMode by remember { mutableStateOf(RecipientScanMode.SEND) }
 
     val expectedNet = if (prefs.selectedNetwork == "TESTNET") {
         NemNetwork.TESTNET
@@ -313,19 +319,35 @@ private fun SendAndAnnounceSection(
                     placeholder = { Text(if (expectedNet == NemNetwork.MAINNET) "N… atau pilih dari kontak" else "T… atau pilih dari kontak") },
                     isError = recipient.isNotBlank() && !addrValid,
                     trailingIcon = {
-                        IconButton(
-                            onClick = {
-                                contactsStartAddMode = false
-                                contactsPrefillAddr = ""
-                                showContactsSheet = true
-                            },
-                            modifier = Modifier.testTag("open_recipient_contacts_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Contacts,
-                                contentDescription = "Pilih dari kontak wallet",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    qrScanInitialMode = RecipientScanMode.SEND
+                                    showQrScannerSheet = true
+                                },
+                                modifier = Modifier.testTag("scan_recipient_qr_icon_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCodeScanner,
+                                    contentDescription = "Scan barcode alamat tujuan",
+                                    tint = NemTeal,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    contactsStartAddMode = false
+                                    contactsPrefillAddr = ""
+                                    contactsPrefillName = ""
+                                    showContactsSheet = true
+                                },
+                                modifier = Modifier.testTag("open_recipient_contacts_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Contacts,
+                                    contentDescription = "Pilih dari kontak wallet",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     },
                     supportingText = {
@@ -348,6 +370,7 @@ private fun SendAndAnnounceSection(
                         onClick = {
                             contactsStartAddMode = false
                             contactsPrefillAddr = ""
+                            contactsPrefillName = ""
                             showContactsSheet = true
                         },
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("pick_contact_btn"),
@@ -355,12 +378,13 @@ private fun SendAndAnnounceSection(
                     ) {
                         Icon(Icons.Rounded.Contacts, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Pilih Kontak (${uiState.contacts.size})")
+                        Text("Kontak (${uiState.contacts.size})")
                     }
                     OutlinedButton(
                         onClick = {
                             contactsStartAddMode = true
                             contactsPrefillAddr = if (recipient.isNotBlank() && addrValid) normalizedRecipient else ""
+                            contactsPrefillName = ""
                             showContactsSheet = true
                         },
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("add_new_contact_from_send_btn"),
@@ -368,8 +392,24 @@ private fun SendAndAnnounceSection(
                     ) {
                         Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Kontak Baru")
+                        Text("Tambah Kontak")
                     }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        qrScanInitialMode = RecipientScanMode.SEND
+                        showQrScannerSheet = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("scan_barcode_send_or_contact_btn"),
+                    border = BorderStroke(1.dp, NemTeal.copy(alpha = 0.65f)),
+                ) {
+                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = NemTeal, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Kirim / Tambah Kontak via Scan Barcode", color = NemTeal)
                 }
 
                 OutlinedTextField(
@@ -506,6 +546,7 @@ private fun SendAndAnnounceSection(
             ContactsSheetContent(
                 contacts = uiState.contacts,
                 prefillAddress = contactsPrefillAddr,
+                prefillName = contactsPrefillName,
                 startInAddMode = contactsStartAddMode,
                 onSaveContact = onSaveContact,
                 onDeleteContact = onDeleteContact,
@@ -514,7 +555,46 @@ private fun SendAndAnnounceSection(
                     showContactsSheet = false
                     onNotify("Penerima diisi: ${contact.name}")
                 },
+                onScanForContact = {
+                    showContactsSheet = false
+                    qrScanInitialMode = RecipientScanMode.ADD_CONTACT
+                    showQrScannerSheet = true
+                },
                 onNotify = onNotify,
+            )
+        }
+    }
+
+    if (showQrScannerSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showQrScannerSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            RecipientQrScannerSheetContent(
+                initialMode = qrScanInitialMode,
+                onAddressForSend = { scannedAddr, scannedAmountMicro, scannedMessage, scannedLabel ->
+                    recipient = scannedAddr
+                    if (scannedAmountMicro > 0L) {
+                        amountStr = NemAddressValidator.formatMicroXem(scannedAmountMicro, 6, false).replace(",", "")
+                    }
+                    if (scannedMessage.isNotBlank()) {
+                        message = scannedMessage
+                    }
+                    showQrScannerSheet = false
+                    val note = if (!scannedLabel.isNullOrBlank()) " ($scannedLabel)" else ""
+                    onNotify("Alamat penerima$note diisi dari barcode")
+                },
+                onAddressForContact = { scannedAddr, scannedLabel ->
+                    showQrScannerSheet = false
+                    contactsPrefillAddr = scannedAddr
+                    contactsPrefillName = scannedLabel.orEmpty()
+                    contactsStartAddMode = true
+                    showContactsSheet = true
+                    onNotify("Alamat berhasil dipindai — lengkapi nama & simpan kontak")
+                },
+                onClose = { showQrScannerSheet = false },
             )
         }
     }

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.data.XemRepository
+import com.example.core.network.NemScanNodeFetcher
 import com.example.core.network.NisAccountFullResponse
 import com.example.core.network.NisBlockResponse
 import com.example.core.network.NisMosaicAttachment
@@ -33,10 +34,13 @@ data class EcosystemUiState(
     // Multisig / Smart Contract
     val multisigAccount: NisAccountFullResponse? = null,
     val unconfirmedTxs: List<NisUnconfirmedMetaPair> = emptyList(),
-    // Explorer
+    // Explorer & ScanXemVault source
     val explorerAccount: NisAccountFullResponse? = null,
     val explorerBlock: NisBlockResponse? = null,
     val explorerTx: NisTransactionMetaPair? = null,
+    val explorerSourceUrl: String = NemScanNodeFetcher.SCAN_XEM_VAULT_BASE_URL,
+    val explorerSourceReachable: Boolean = false,
+    val explorerSourceStatus: String = "",
     // Live Network Activity Feed
     val isLoadingLiveFeed: Boolean = false,
     val liveBlockHeight: Long = 0L,
@@ -219,11 +223,18 @@ class NemEcosystemViewModel(private val repository: XemRepository) : ViewModel()
         }
     }
 
-    fun refreshLiveNetworkFeed(silent: Boolean = false, blockCount: Int = 8) {
+    fun refreshLiveNetworkFeed(
+        silent: Boolean = false,
+        blockCount: Int = 8,
+        network: String = "MAINNET",
+    ) {
         viewModelScope.launch {
             if (!silent) {
                 _state.update { it.copy(isLoadingLiveFeed = true, liveFeedError = null) }
             }
+            val snapshot = runCatching {
+                repository.fetchScanXemVaultExplorerSnapshot(network = network)
+            }.getOrNull()
             val blocksRes = repository.getRecentBlocks(count = blockCount)
             val score = repository.getChainScore().getOrDefault("")
             blocksRes.fold(
@@ -233,10 +244,16 @@ class NemEcosystemViewModel(private val repository: XemRepository) : ViewModel()
                             blocks.any { it.height == h }
                         } ?: blocks.firstOrNull { it.transactions.isNotEmpty() }?.height
                             ?: blocks.firstOrNull()?.height
+                        val resolvedHeight = maxOf(tipHeight, snapshot?.blockHeight ?: 0L)
+                        val resolvedScore = score.ifBlank { snapshot?.chainScore.orEmpty() }
+                            .ifBlank { current.liveChainScore }
                         current.copy(
                             isLoadingLiveFeed = false,
-                            liveBlockHeight = tipHeight,
-                            liveChainScore = score.ifBlank { current.liveChainScore },
+                            explorerSourceUrl = snapshot?.sourceUrl ?: current.explorerSourceUrl,
+                            explorerSourceReachable = snapshot?.reachable ?: current.explorerSourceReachable,
+                            explorerSourceStatus = snapshot?.statusMessage ?: current.explorerSourceStatus,
+                            liveBlockHeight = resolvedHeight,
+                            liveChainScore = resolvedScore,
                             recentBlocks = blocks,
                             liveFeedUpdatedAtMs = System.currentTimeMillis(),
                             liveFeedError = null,
@@ -245,9 +262,19 @@ class NemEcosystemViewModel(private val repository: XemRepository) : ViewModel()
                     }
                 },
                 onFailure = { err ->
-                    _state.update {
-                        it.copy(
+                    _state.update { current ->
+                        val resolvedHeight = if ((snapshot?.blockHeight ?: 0L) > current.liveBlockHeight) {
+                            snapshot?.blockHeight ?: current.liveBlockHeight
+                        } else {
+                            current.liveBlockHeight
+                        }
+                        current.copy(
                             isLoadingLiveFeed = false,
+                            explorerSourceUrl = snapshot?.sourceUrl ?: current.explorerSourceUrl,
+                            explorerSourceReachable = snapshot?.reachable ?: current.explorerSourceReachable,
+                            explorerSourceStatus = snapshot?.statusMessage ?: current.explorerSourceStatus,
+                            liveBlockHeight = resolvedHeight,
+                            liveChainScore = snapshot?.chainScore?.ifBlank { current.liveChainScore } ?: current.liveChainScore,
                             liveFeedError = err.message ?: "Gagal memuat aktivitas jaringan NEM",
                         )
                     }

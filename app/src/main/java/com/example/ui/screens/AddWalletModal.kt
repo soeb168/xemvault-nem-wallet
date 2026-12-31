@@ -4,14 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.Camera
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,7 +50,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,10 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -77,15 +66,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.security.GeneratedNemWallet
 import com.example.core.security.NemAddressValidator
 import com.example.core.security.NemCryptoEngine
 import com.example.core.security.NemNetwork
 import com.example.core.security.NemQrParser
 import com.example.core.security.ParsedNemQr
+import com.example.ui.components.CameraQrPreview
+import com.example.ui.components.ScannerViewfinderOverlay
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.MonoDataText
 import com.example.ui.theme.NemCyan
@@ -98,15 +87,6 @@ import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.StatusError
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import java.util.EnumMap
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class AddWalletStep {
     CHOOSE_METHOD,
@@ -510,193 +490,6 @@ private fun ScanPcQrStep(
                 Text("Pindai Ulang Barcode")
             }
         }
-    }
-}
-
-@Composable
-private fun CameraQrPreview(
-    torchEnabled: Boolean,
-    resetKey: Int,
-    onCodeScanned: (String) -> Unit,
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val handled = remember(resetKey) { AtomicBoolean(false) }
-    var cameraRef by remember { mutableStateOf<Camera?>(null) }
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-
-    DisposableEffect(torchEnabled, cameraRef) {
-        cameraRef?.cameraControl?.enableTorch(torchEnabled)
-        onDispose {}
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { analysisExecutor.shutdown() }
-    }
-
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            val previewView = PreviewView(ctx).apply {
-                scaleType = PreviewView.ScaleType.FILL_CENTER
-            }
-            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-            cameraProviderFuture.addListener({
-                val provider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
-                }
-                val hints = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java).apply {
-                    put(DecodeHintType.POSSIBLE_FORMATS, listOf(BarcodeFormat.QR_CODE))
-                    put(DecodeHintType.TRY_HARDER, true)
-                    put(DecodeHintType.CHARACTER_SET, "UTF-8")
-                }
-                val reader = MultiFormatReader().apply { setHints(hints) }
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                    try {
-                        if (handled.get()) return@setAnalyzer
-                        val plane = imageProxy.planes.firstOrNull() ?: return@setAnalyzer
-                        val rawWidth = imageProxy.width
-                        val rawHeight = imageProxy.height
-                        val rowStride = plane.rowStride
-                        val pixelStride = plane.pixelStride
-                        val buffer = plane.buffer
-                        buffer.rewind()
-
-                        // Extract tightly packed Y-plane respecting rowStride & pixelStride
-                        val yData = ByteArray(rawWidth * rawHeight)
-                        if (rowStride == rawWidth && pixelStride == 1) {
-                            buffer.get(yData, 0, minOf(yData.size, buffer.remaining()))
-                        } else {
-                            val rowBuffer = ByteArray(rowStride)
-                            for (row in 0 until rawHeight) {
-                                val bytesToRead = minOf(rowStride, buffer.remaining())
-                                if (bytesToRead <= 0) break
-                                buffer.get(rowBuffer, 0, bytesToRead)
-                                val rowOffset = row * rawWidth
-                                for (col in 0 until rawWidth) {
-                                    val srcIdx = col * pixelStride
-                                    if (srcIdx < bytesToRead) {
-                                        yData[rowOffset + col] = rowBuffer[srcIdx]
-                                    }
-                                }
-                            }
-                        }
-
-                        val rotation = imageProxy.imageInfo.rotationDegrees
-                        val (decodeData, decodeW, decodeH) = when (rotation) {
-                            90 -> rotateYuv90(yData, rawWidth, rawHeight)
-                            180 -> rotateYuv180(yData, rawWidth, rawHeight)
-                            270 -> rotateYuv270(yData, rawWidth, rawHeight)
-                            else -> Triple(yData, rawWidth, rawHeight)
-                        }
-
-                        val source = PlanarYUVLuminanceSource(
-                            decodeData,
-                            decodeW,
-                            decodeH,
-                            0,
-                            0,
-                            decodeW,
-                            decodeH,
-                            false,
-                        )
-                        val result = runCatching {
-                            reader.decodeWithState(BinaryBitmap(HybridBinarizer(source)))
-                        }.getOrNull() ?: runCatching {
-                            // Invert luminance fallback for dark-mode PC displays (white QR on dark screen)
-                            reader.decodeWithState(BinaryBitmap(HybridBinarizer(source.invert())))
-                        }.getOrNull()
-
-                        if (result != null && result.text.isNotBlank()) {
-                            if (handled.compareAndSet(false, true)) {
-                                ContextCompat.getMainExecutor(context).execute {
-                                    onCodeScanned(result.text)
-                                }
-                            }
-                        }
-                    } finally {
-                        reader.reset()
-                        imageProxy.close()
-                    }
-                }
-                runCatching {
-                    provider.unbindAll()
-                    cameraRef = provider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis,
-                    )
-                }
-            }, ContextCompat.getMainExecutor(ctx))
-            previewView
-        },
-    )
-}
-
-private fun rotateYuv90(data: ByteArray, width: Int, height: Int): Triple<ByteArray, Int, Int> {
-    val out = ByteArray(width * height)
-    var i = 0
-    for (x in 0 until width) {
-        for (y in height - 1 downTo 0) {
-            out[i++] = data[y * width + x]
-        }
-    }
-    return Triple(out, height, width)
-}
-
-private fun rotateYuv180(data: ByteArray, width: Int, height: Int): Triple<ByteArray, Int, Int> {
-    val out = ByteArray(width * height)
-    val maxIdx = width * height - 1
-    for (i in 0..maxIdx) {
-        out[i] = data[maxIdx - i]
-    }
-    return Triple(out, width, height)
-}
-
-private fun rotateYuv270(data: ByteArray, width: Int, height: Int): Triple<ByteArray, Int, Int> {
-    val out = ByteArray(width * height)
-    var i = 0
-    for (x in width - 1 downTo 0) {
-        for (y in 0 until height) {
-            out[i++] = data[y * width + x]
-        }
-    }
-    return Triple(out, height, width)
-}
-
-@Composable
-private fun ScannerViewfinderOverlay() {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val boxSize = size.minDimension * 0.62f
-        val left = (size.width - boxSize) / 2f
-        val top = (size.height - boxSize) / 2f
-        val cornerLen = boxSize * 0.16f
-        val stroke = 4.dp.toPx()
-        val accent = NemTeal
-
-        // Dim outer frame
-        drawRect(Color.Black.copy(alpha = 0.35f), Offset.Zero, Size(size.width, top))
-        drawRect(Color.Black.copy(alpha = 0.35f), Offset(0f, top + boxSize), Size(size.width, size.height - (top + boxSize)))
-        drawRect(Color.Black.copy(alpha = 0.35f), Offset(0f, top), Size(left, boxSize))
-        drawRect(Color.Black.copy(alpha = 0.35f), Offset(left + boxSize, top), Size(size.width - (left + boxSize), boxSize))
-
-        // Top-left
-        drawLine(accent, Offset(left, top), Offset(left + cornerLen, top), stroke, StrokeCap.Round)
-        drawLine(accent, Offset(left, top), Offset(left, top + cornerLen), stroke, StrokeCap.Round)
-        // Top-right
-        drawLine(accent, Offset(left + boxSize, top), Offset(left + boxSize - cornerLen, top), stroke, StrokeCap.Round)
-        drawLine(accent, Offset(left + boxSize, top), Offset(left + boxSize, top + cornerLen), stroke, StrokeCap.Round)
-        // Bottom-left
-        drawLine(accent, Offset(left, top + boxSize), Offset(left + cornerLen, top + boxSize), stroke, StrokeCap.Round)
-        drawLine(accent, Offset(left, top + boxSize), Offset(left, top + boxSize - cornerLen), stroke, StrokeCap.Round)
-        // Bottom-right
-        drawLine(accent, Offset(left + boxSize, top + boxSize), Offset(left + boxSize - cornerLen, top + boxSize), stroke, StrokeCap.Round)
-        drawLine(accent, Offset(left + boxSize, top + boxSize), Offset(left + boxSize, top + boxSize - cornerLen), stroke, StrokeCap.Round)
     }
 }
 

@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag versi untuk GitHub Release (contoh: v1.3.1)"
+        description: "Tag versi untuk GitHub Release (contoh: v1.4.0)"
         required: false
-        default: "v1.3.1"
+        default: "v1.4.0"
       publish_release:
         description: "Terbitkan APK ke halaman GitHub Releases"
         required: false
@@ -148,13 +148,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Rename APK for easy download
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.3.1.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.4.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: XemVault-debug-apk
-          path: app/build/outputs/apk/debug/XemVault-v1.3.1.apk
+          path: app/build/outputs/apk/debug/XemVault-v1.4.0.apk
           retention-days: 30
           if-no-files-found: error
 
@@ -162,26 +162,25 @@ jobs:
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.3.1' }}
-          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.3.1' }}
+          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.4.0' }}
+          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.4.0' }}
           body: |
-            Rilis pembaruan **XemVault v1.3.1** (di atas rilis `v1.3.0`) dengan penguatan keamanan & akurasi versi:
-            - **Proteksi Redirect HTTPS Ketat:** menutup downgrade `HTTPS → HTTP` dan menambahkan pemeriksaan ulang URL pada setiap lompatan redirect di klien kontak (`ContactSheetClient`) dan pemindai node (`NemScanNodeFetcher`).
-            - **Validasi URL Node di Klien NIS1:** menonaktifkan redirect otomatis dan memvalidasi setiap permintaan node di `NemNisClient` agar tidak bisa dialihkan ke alamat jaringan internal.
-            - **Pengerasan Validasi Hostname:** menutup variasi bypass titik akhir hostname (`localhost.`, `metadata.google.internal.`, `.local.`) di `NemAddressValidator`.
-            - **Sinkronisasi Versi & Build:** menambahkan `.env.example` untuk konfigurasi Secrets Gradle Plugin serta melaporkan `BuildConfig.VERSION_NAME` yang akurat pada form *Hubungi Kami*.
-            - Mempertahankan seluruh fitur `v1.3.0` (Explorer blok & transaksi real on-chain, pemantauan kegiatan jaringan live, BIP-39 12/24 kata, dan menu Pengaturan ringkas).
+            Rilis pembaruan **XemVault v1.4.0** (di atas rilis `v1.3.1`) dengan peningkatan navigasi, pemindaian QR, sumber ScanXemVault, dan penguatan keamanan:
+            - **Auto-Masuk ke Dompet saat Audit 100/100:** saat masuk awal atau membuka kunci, jika hasil audit keamanan mencapai skor 100 tanpa kegagalan, aplikasi langsung membuka menu **Dompet** secara otomatis.
+            - **Menu Kirim/Terima & Scan Barcode/QR:** menu Kirim kini menjadi **Kirim/Terima** dengan dukungan tambah kontak serta kirim XEM langsung melalui scan barcode/QR (lengkap dengan dukungan faktur nominal/pesan dan fallback tempel teks).
+            - **Node & Explorer dari ScanXemVault:** mengganti sumber lama dengan `https://soeb168.github.io/ScanXemVault/` termasuk pengambilan node otomatis saat membuka menu Node serta tautan langsung tervalidasi di panel Explorer.
+            - **Penguatan Keamanan Tambahan:** membatasi sumber ScanXemVault hanya ke HTTPS resmi tanpa pengalihan otomatis, membatasi pembacaan respons hingga 2 MB, memblokir format IP singkat lokal dan URL berlebih, menolak QR kunci privat di pemindai kirim/kontak, serta membersihkan karakter kontrol pada data faktur QR.
 
             ### Hasil Uji & Keamanan Aplikasi
-            **36 dari 36 unit & uji keamanan LOLOS (0 gagal, 0 error)**, termasuk uji kriptografi NEM (`NemCryptoEngineTest`), keamanan mendalam (`WalletSecurityDeepTest`), dan pengerasan (`SecurityHardeningTest`).
+            **39 dari 39 unit & uji keamanan LOLOS (0 gagal, 0 error)**, termasuk validasi allowlist ScanXemVault, pemblokiran alamat lokal singkat, parser node ScanXemVault, sanitasi faktur QR, kriptografi NEM (`NemCryptoEngineTest`), keamanan mendalam (`WalletSecurityDeepTest`), dan pengerasan (`SecurityHardeningTest`).
 
             **Yang sudah aman di aplikasi ini:**
             - **Penyimpanan kunci:** *private key* dan API key exchange dienkripsi lokal dengan **Android Keystore AES-256-GCM** (IV acak unik, buffer memori dibersihkan setelah dipakai).
-            - **Tidak ada kebocoran log / cloud:** tidak ditemukan satu pun `Log` / `println` di kode aplikasi, `allowBackup="false"` aktif, dan database `xemvault.db` serta `datastore` diblokir dari cloud backup maupun transfer perangkat.
-            - **Tanda tangan lokal & anti-tangkapan layar:** transaksi ditandatangani langsung di HP (kunci pribadi tidak pernah dikirim ke node), dan pelindung layar `FLAG_SECURE` aktif secara default.
+            - **Tidak ada kebocoran log / cloud:** `allowBackup="false"` aktif, transaksi ditandatangani langsung di HP (kunci pribadi tidak pernah dikirim ke node), dan pelindung layar `FLAG_SECURE` aktif secara default.
+            - **Koneksi aman & pemisahan kunci:** pengalihan otomatis dimatikan pada klien node/bursa/pembaruan aplikasi, serta pemindai tujuan kirim menolak QR kunci privat maupun dompet terenkripsi.
 
-            **Catatan jujur agar pemakaian tetap aman:**
-            - **Selalu pakai node HTTPS (`:7891`):** konfigurasi jaringan memang masih mengizinkan HTTP (`:7890`) untuk node fallback NIS1, jadi tetap pilih node SSL/TLS di menu Node (meski kunci pribadi tetap tidak pernah dikirim).
-            - **Wajib menyimpan cadangan offline:** karena ini *hot wallet* (dompet panas) non-kustodial, pastikan frasa **12/24 kata** (+ kata sandi tambahan jika dipakai) dicatat di kertas/offline dan aktifkan kunci aplikasi (PIN/Pola/Biometrik).
-          files: app/build/outputs/apk/debug/XemVault-v1.3.1.apk
+            **Catatan agar pemakaian tetap aman:**
+            - **Prioritaskan node HTTPS (`:7891`):** beberapa node publik NEM NIS1 masih menggunakan HTTP (`:7890`) untuk kompatibilitas jaringan, jadi tetap pilih node SSL/TLS di menu Node.
+            - **Simpan cadangan offline:** pastikan frasa **12/24 kata** (+ kata sandi tambahan jika dipakai) dicatat di kertas/offline dan aktifkan kunci aplikasi (PIN/Pola/Biometrik).
+          files: app/build/outputs/apk/debug/XemVault-v1.4.0.apk
           make_latest: "true"

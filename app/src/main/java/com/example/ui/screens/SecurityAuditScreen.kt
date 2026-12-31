@@ -147,9 +147,10 @@ fun SecurityAuditScreen(
                         .testTag("audit_continue_to_wallet_btn"),
                     colors = ButtonDefaults.buttonColors(containerColor = NemTeal, contentColor = ObsidianBackground),
                 ) {
+                    val isPerfect = report != null && report.score >= 100 && report.failCount == 0
                     Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Lanjut ke Wallet")
+                    Text(if (isPerfect) "Skor 100/100 • Masuk ke Dompet…" else "Lanjut ke Wallet")
                 }
             }
         }

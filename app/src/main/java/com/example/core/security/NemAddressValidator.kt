@@ -80,6 +80,7 @@ object NemAddressValidator {
     fun validateNodeUrl(raw: String): Result<String> = runCatching {
         val trimmed = raw.trim()
         require(trimmed.isNotEmpty()) { "URL node tidak boleh kosong" }
+        require(trimmed.length <= 512) { "URL node terlalu panjang" }
         require(!trimmed.any { it.isWhitespace() || it.isISOControl() }) {
             "URL node tidak boleh mengandung spasi atau karakter kontrol"
         }
@@ -111,6 +112,35 @@ object NemAddressValidator {
         val path = uri.rawPath?.trimEnd('/').orEmpty()
         val portPart = if (port != -1) ":$port" else ""
         "$scheme://$host$portPart$path"
+    }
+
+    /**
+     * Validates that a URL strictly points to the trusted ScanXemVault GitHub Pages source
+     * over HTTPS with no credentials, custom port, or path traversal.
+     */
+    fun validateScanXemVaultUrl(raw: String): Result<String> = runCatching {
+        val trimmed = raw.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= 512) { "URL ScanXemVault tidak valid" }
+        require(!trimmed.any { it.isWhitespace() || it.isISOControl() }) {
+            "URL ScanXemVault tidak boleh mengandung spasi atau karakter kontrol"
+        }
+        val uri = URI(trimmed)
+        require(uri.scheme?.equals("https", ignoreCase = true) == true) {
+            "Sumber ScanXemVault wajib menggunakan HTTPS"
+        }
+        require(uri.rawUserInfo == null) { "URL ScanXemVault tidak boleh mengandung kredensial" }
+        require(uri.port == -1 || uri.port == 443) { "Port ScanXemVault wajib 443 (HTTPS)" }
+        val host = uri.host?.lowercase(Locale.US).orEmpty()
+        require(host == "soeb168.github.io") { "Host bukan sumber resmi soeb168.github.io" }
+        val rawPath = uri.rawPath.orEmpty()
+        require(
+            !rawPath.contains("..") &&
+                (rawPath.equals("/ScanXemVault", ignoreCase = true) ||
+                    rawPath.startsWith("/ScanXemVault/", ignoreCase = true))
+        ) {
+            "Path sumber wajib berada di bawah /ScanXemVault/"
+        }
+        trimmed
     }
 
     /**
@@ -150,6 +180,10 @@ object NemAddressValidator {
 
     private fun isPrivateOrLoopbackIpv4(host: String): Boolean {
         val parts = host.split('.')
+        // Block shorthand numeric IPv4 (e.g., 127.1, 127.0.1)
+        if (parts.size in 1..3 && parts.all { p -> p.isNotEmpty() && (p.all { it.isDigit() } || p.startsWith("0x", true)) }) {
+            return true
+        }
         if (parts.size != 4) return false
         // Flag octal-prefixed segments (e.g., 0177.0.0.1) as unsafe
         if (parts.any { it.length > 1 && it.startsWith("0") }) return true

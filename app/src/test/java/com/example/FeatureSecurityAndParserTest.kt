@@ -154,6 +154,40 @@ class FeatureSecurityAndParserTest {
     }
 
     @Test
+    fun nemQrParser_parsesInvoiceAmountAndSanitizesMessage() {
+        val invoice = """{"v":2,"type":2,"data":{"addr":"NB3HYYXEBPMK3UI76BKQ7MCXK7B6YPGC3OZ3LZMD","name":"Toko NEM","amount":2500000,"msg":"Bayar\u0007 kopi"}}"""
+        val parsed = NemQrParser.parse(invoice)
+        assertTrue(parsed is ParsedNemQr.AddressOnly)
+        val addr = parsed as ParsedNemQr.AddressOnly
+        assertEquals("NB3HYYXEBPMK3UI76BKQ7MCXK7B6YPGC3OZ3LZMD", addr.address)
+        assertEquals("Toko NEM", addr.label)
+        assertEquals(2_500_000L, addr.amountMicro)
+        assertEquals("Bayar kopi", addr.message)
+    }
+
+    @Test
+    fun nemScanNodeFetcher_extractNodesFromScanXemVaultJson_supportsWrappedSchemasAndFiltersUnsafe() {
+        val fetcher = NemScanNodeFetcher()
+        val wrapped = """
+            {
+              "nodes": [
+                "https://alice2.nem.ninja:7891",
+                "http://127.1:7890",
+                { "host": "bigalice3.nem.ninja", "port": 7890, "protocol": "http", "name": "BigAlice3", "network": "MAINNET" },
+                { "url": "http://169.254.169.254:7890", "name": "Meta" },
+                { "endpoint": "https://hugetestalice.nem.ninja:7891", "network": "TESTNET" }
+              ]
+            }
+        """.trimIndent()
+        val nodes = fetcher.extractNodesFromScanXemVaultJson(wrapped, network = "MAINNET")
+        val urls = nodes.map { it.url }.toSet()
+        assertTrue(urls.contains("https://alice2.nem.ninja:7891"))
+        assertTrue(urls.contains("http://bigalice3.nem.ninja:7890"))
+        assertFalse(urls.any { it.contains("127.1") || it.contains("169.254.169.254") || it.contains("hugetestalice") })
+        assertTrue(nodes.all { it.source == NemScanNodeFetcher.SOURCE_LABEL })
+    }
+
+    @Test
     fun nemQrParser_decryptsNanoWalletAesCbc_keccak256AndSha256_hexAndBase64() {
         val privateKeyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         val password = "pc-wallet-secret"

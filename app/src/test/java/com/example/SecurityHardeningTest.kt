@@ -31,11 +31,35 @@ class SecurityHardeningTest {
             "http://localhost.:7890",
             "https://printer.local.:7891",
             "https://api.poloniex.com@evil.example:7891",
+            "http://127.1:7890",
+            "http://127.0.1:7890",
+            "http://0x7f.1:7890",
+            "https://example.org/" + "a".repeat(520),
         )
         for (url in blocked) {
             assertTrue("Expected blocked node URL: $url", NemAddressValidator.validateNodeUrl(url).isFailure)
         }
         assertTrue(NemAddressValidator.validateNodeUrl("https://hugealice3.nem.ninja:7891").isSuccess)
+    }
+
+    @Test
+    fun validateScanXemVaultUrl_enforcesExactHttpsHostAndPathPrefix() {
+        assertTrue(NemAddressValidator.validateScanXemVaultUrl("https://soeb168.github.io/ScanXemVault/").isSuccess)
+        assertTrue(NemAddressValidator.validateScanXemVaultUrl("https://soeb168.github.io/ScanXemVault/nodes.json").isSuccess)
+        assertTrue(NemAddressValidator.validateScanXemVaultUrl("https://soeb168.github.io/ScanXemVault").isSuccess)
+
+        val blocked = listOf(
+            "http://soeb168.github.io/ScanXemVault/",
+            "https://soeb168.github.io/ScanXemVault/../other",
+            "https://soeb168.github.io/other-repo/",
+            "https://soeb168.github.io@evil.example/ScanXemVault/",
+            "https://soeb168.github.io:8443/ScanXemVault/",
+            "https://evil.example/ScanXemVault/",
+            "https://soeb168.github.io/ScanXemVault/" + "x".repeat(520),
+        )
+        for (url in blocked) {
+            assertTrue("Expected blocked ScanXemVault URL: $url", NemAddressValidator.validateScanXemVaultUrl(url).isFailure)
+        }
     }
 
     @Test

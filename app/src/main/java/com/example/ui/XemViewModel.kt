@@ -942,13 +942,13 @@ class XemViewModel(
     fun discoverNodesFromNemScan() {
         if (syncStateFlow.value is SyncState.Scanning) return
         viewModelScope.launch {
-            syncStateFlow.value = SyncState.Scanning("Mengambil node HTTP/HTTPS dari nemscan.io…")
+            syncStateFlow.value = SyncState.Scanning("Mengambil node otomatis dari ScanXemVault…")
             runCatching {
                 val summary = repository.discoverNodesFromNemScan()
                 syncStateFlow.value = SyncState.Synced(summary.message)
                 _messages.emit(summary.message)
             }.onFailure { err ->
-                val msg = err.message ?: "Gagal mengambil node dari nemscan.io"
+                val msg = err.message ?: "Gagal mengambil node dari ScanXemVault"
                 syncStateFlow.value = SyncState.Error(msg)
                 _messages.emit(msg)
             }

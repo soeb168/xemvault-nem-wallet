@@ -224,7 +224,12 @@ fun NemHubScreen(
                         ecoState = ecoState,
                         activeNodeLabel = uiState.activeNode?.name ?: uiState.preferences.activeNodeUrl,
                         networkCode = uiState.preferences.selectedNetwork,
-                        onRefreshLiveFeed = { silent -> ecoViewModel.refreshLiveNetworkFeed(silent = silent) },
+                        onRefreshLiveFeed = { silent ->
+                            ecoViewModel.refreshLiveNetworkFeed(
+                                silent = silent,
+                                network = uiState.preferences.selectedNetwork,
+                            )
+                        },
                         onToggleAutoRefresh = ecoViewModel::toggleAutoRefresh,
                         onToggleBlock = ecoViewModel::toggleExpandedBlock,
                         onLookupAddress = ecoViewModel::exploreAddress,

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -38,6 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -97,6 +101,7 @@ fun ExplorerModulePanel(
     onLookupTx: (String) -> Unit,
     onNotify: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val nemNetwork = remember(networkCode) {
         if (networkCode.equals("TESTNET", ignoreCase = true)) NemNetwork.TESTNET else NemNetwork.MAINNET
     }
@@ -164,12 +169,12 @@ fun ExplorerModulePanel(
                         )
                         Column {
                             Text(
-                                text = "Pantau Real Jaringan NEM",
+                                text = "Explorer ScanXemVault",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "$activeNodeLabel • ${nemNetwork.label}",
+                                text = "ScanXemVault • $activeNodeLabel • ${nemNetwork.label}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -273,6 +278,87 @@ fun ExplorerModulePanel(
                     )
                 }
 
+                // Verified ScanXemVault source banner & open link
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (ecoState.explorerSourceReachable) NemTealDark.copy(alpha = 0.5f) else SlateElevated,
+                    border = BorderStroke(
+                        1.dp,
+                        if (ecoState.explorerSourceReachable) NemTeal.copy(alpha = 0.45f) else SlateBorder,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            InfoTag(
+                                text = "ScanXemVault",
+                                containerColor = if (ecoState.explorerSourceReachable) NemTealDark else NemCyanDark,
+                                contentColor = if (ecoState.explorerSourceReachable) NemTeal else NemCyan,
+                            )
+                            Text(
+                                text = if (ecoState.explorerSourceReachable) "HTTPS Aktif" else "Sinkron Node",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (ecoState.explorerSourceReachable) NemTeal else NemCyan,
+                            )
+                        }
+                        Text(
+                            text = "Sumber: ${ecoState.explorerSourceUrl}",
+                            style = MonoDataText.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (ecoState.explorerSourceStatus.isNotBlank()) {
+                            Text(
+                                text = ecoState.explorerSourceStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val validated = NemAddressValidator.validateScanXemVaultUrl(ecoState.explorerSourceUrl)
+                                validated.fold(
+                                    onSuccess = { safeUrl ->
+                                        runCatching {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                                                addCategory(Intent.CATEGORY_BROWSABLE)
+                                            }
+                                            context.startActivity(intent)
+                                        }.onFailure {
+                                            onNotify("Tidak ada browser tersedia untuk membuka ScanXemVault")
+                                        }
+                                    },
+                                    onFailure = {
+                                        onNotify("URL sumber ScanXemVault tidak valid")
+                                    },
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("open_scanxemvault_btn"),
+                            border = BorderStroke(1.dp, NemTeal.copy(alpha = 0.6f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                tint = NemTeal,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Buka ScanXemVault", color = NemTeal)
+                        }
+                    }
+                }
+
                 if (!ecoState.liveFeedError.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -353,7 +439,7 @@ fun ExplorerModulePanel(
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Cari di Node NIS1 Aktif")
+                    Text("Cari via ScanXemVault / Node Aktif")
                 }
 
                 if (mode == "AKUN") {

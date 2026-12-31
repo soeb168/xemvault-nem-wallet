@@ -11,15 +11,15 @@
 - **Two Ways to Add a Wallet**
   - Create a new secure wallet with a **24-word recovery phrase** and post-quantum security verification.
   - Connect an existing **NEM NanoWallet PC** account using the enhanced **QR Code Scanner** (supports v1/v2/v3 formats, hex & Base64 ciphertexts, portrait rotation, and dark-screen inverted luminance scanning).
-- **Complete On-Chain Activity & Contacts** — Tap any transaction to view full sender/recipient addresses, full **TXID / Hash**, signer public key, block height, timestamp, fee, and message. Save sender addresses directly into **Wallet Contacts** and pick or add contacts right inside the Send screen.
-- **Automatic Node Discovery (`nemscan.io`)** — Automatically discover and probe live HTTP/HTTPS NEM NIS1 nodes with parallel latency checks, TLS preference, and strict URL safety filtering.
+- **Complete On-Chain Activity, Send/Receive & Contacts** — Tap any transaction to view full details, save sender addresses into **Wallet Contacts**, and send XEM or add contacts directly via the **Kirim/Terima** QR/barcode scanner (rejects private key QRs).
+- **Automatic Node Discovery & Explorer (`ScanXemVault`)** — Automatically discovers and probes live HTTP/HTTPS NEM NIS1 nodes and powers the Explorer status panel from **`https://soeb168.github.io/ScanXemVault/`** with strict HTTPS allowlist and URL safety filtering.
 - **Global Languages & World Currencies** — View XEM unit price and convert your wallet balance across major world currencies with multi-language UI support.
 - **Poloniex & Gate.io Trading (+ IP Whitelist Helper)** — Connect your exchange API credentials (encrypted via Android Keystore AES-256-GCM) to monitor markets and manage orders, with a built-in **Public IP Address** box and one-tap **Salin IP** button to simplify IP whitelisting.
 - **NEM Ecosystem & Harvesting Payout Monitor** — Track delegated harvesting rewards and explore NEM ecosystem tools (namespaces, mosaics, and more).
 - **Light, Dark & System Themes** — Crisp Material 3 adaptive styling across phones, foldables, and tablets.
 - **Transaction Alerts with Sound & Custom Logo** — Receive heads-up notifications with sound, vibration, and the NEM logo for incoming and outgoing XEM transfers (with sound toggle and test button in Settings).
 - **Safe GitHub Releases Auto-Update Checker** — Automatically checks for newer releases on GitHub over HTTPS (strict allowlist) and provides a one-tap **Unduh Update** button plus update guide in Settings.
-- **Deep Security Audit** — Built-in security diagnostics covering keystore protection, cryptography, BIP-39 validation, and TLS transport checks, auto-shown on wallet open/switch.
+- **Deep Security Audit (Auto-Enter at 100)** — Built-in security diagnostics covering keystore protection, cryptography, BIP-39 validation, and TLS transport checks; automatically enters the Wallet screen when the score reaches 100/100 with zero failures.
 - **0% Mandatory App Service Fee** — Transfers carry only the standard NEM blockchain network fee.
 
 > 📖 **Baca selengkapnya:** [Sejarah NEM (XEM), Smart Asset vs Ethereum & Keamanan Tahan Kuantum](NEM_XEM_HISTORY_AND_SECURITY.md)
@@ -44,11 +44,11 @@ Both **Poloniex** and **Gate.io** strongly recommend (or require) binding API ke
 
 ---
 
-## Download APK (Latest: v1.3.1)
+## Download APK (Latest: v1.4.0)
 
-Automated builds are produced via **GitHub Actions** (`.github/workflows/build-apk.yml`), running all unit tests before publishing above previous `v1.3.0`, `v1.2.0`, `v1.1.0`, and `v1.0.0` releases:
+Automated builds are produced via **GitHub Actions** (`.github/workflows/build-apk.yml`), running all unit tests before publishing above previous `v1.3.1`, `v1.3.0`, `v1.2.0`, `v1.1.0`, and `v1.0.0` releases:
 
-1. Open the **Releases** section on this repository to download **`XemVault-v1.3.1.apk`**.
+1. Open the **Releases** section on this repository to download **`XemVault-v1.4.0.apk`**.
 2. Alternatively, open the **Actions** tab → latest green **Build Android APK** run → **Artifacts** → **`XemVault-debug-apk`**.
 3. On your phone, enable **Cek Update Otomatis** in **Settings → Update Aplikasi** to be notified whenever a newer release is published on GitHub.
 
@@ -117,15 +117,15 @@ XemVault charges **0% mandatory service fee**. If you find this wallet helpful, 
 
 ---
 
-## Security Notice & Hasil Uji Keamanan (v1.3.1)
+## Security Notice & Hasil Uji Keamanan (v1.4.0)
 
-Seluruh pengujian otomatis aplikasi telah dijalankan ulang: **36 dari 36 unit & uji keamanan LOLOS (0 gagal, 0 error)**, termasuk uji kriptografi NEM (`NemCryptoEngineTest`), keamanan mendalam (`WalletSecurityDeepTest`), dan pengerasan (`SecurityHardeningTest`).
+Seluruh pengujian otomatis aplikasi telah dijalankan ulang: **39 dari 39 unit & uji keamanan LOLOS (0 gagal, 0 error)**, termasuk validasi allowlist `ScanXemVault`, pemblokiran format IP singkat lokal, sanitasi faktur QR, kriptografi NEM (`NemCryptoEngineTest`), keamanan mendalam (`WalletSecurityDeepTest`), dan pengerasan (`SecurityHardeningTest`).
 
 ### Yang sudah aman di aplikasi ini
 - **Penyimpanan kunci:** *private key* dan API key exchange dienkripsi lokal dengan **Android Keystore AES-256-GCM** (IV acak unik, buffer memori dibersihkan setelah dipakai).
-- **Proteksi redirect & host internal:** downgrade `HTTPS → HTTP` diblokir, setiap lompatan redirect serta URL node NIS1 divalidasi ulang, dan variasi bypass titik akhir hostname (`localhost.`) ditolak.
-- **Tidak ada kebocoran log / cloud:** tidak ditemukan satu pun `Log` / `println` di kode aplikasi, `allowBackup="false"` aktif, dan database `xemvault.db` serta `datastore` diblokir dari cloud backup maupun transfer perangkat.
-- **Tanda tangan lokal & anti-tangkapan layar:** transaksi ditandatangani langsung di HP (kunci pribadi tidak pernah dikirim ke node), dan pelindung layar `FLAG_SECURE` aktif secara default.
+- **Proteksi redirect, sumber & host internal:** sumber `https://soeb168.github.io/ScanXemVault/` dibatasi HTTPS resmi tanpa pengalihan otomatis dengan batas baca 2 MB, setiap URL node NIS1 divalidasi ulang, dan format IP lokal singkat maupun variasi hostname internal ditolak.
+- **Pemindai QR aman:** pemindai di menu **Kirim/Terima** dan **Tambah Kontak** menolak QR kunci privat maupun dompet terenkripsi serta membersihkan karakter kontrol tersembunyi.
+- **Tanda tangan lokal & anti-tangkapan layar:** `allowBackup="false"` aktif, transaksi ditandatangani langsung di HP (kunci pribadi tidak pernah dikirim ke node), dan pelindung layar `FLAG_SECURE` aktif secara default.
 
 ### Catatan jujur agar pemakaian tetap aman
 - **Selalu pakai node HTTPS (`:7891`):** konfigurasi jaringan masih mengizinkan HTTP (`:7890`) untuk node fallback NIS1, jadi tetap pilih node SSL/TLS di menu Node (meski kunci pribadi tetap tidak pernah dikirim).

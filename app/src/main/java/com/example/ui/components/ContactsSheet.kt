@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,10 +55,12 @@ import java.util.Locale
 fun ContactsSheetContent(
     contacts: List<ContactEntity>,
     prefillAddress: String = "",
+    prefillName: String = "",
     startInAddMode: Boolean = false,
     onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onPickContact: ((ContactEntity) -> Unit)? = null,
+    onScanForContact: (() -> Unit)? = null,
     onNotify: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -65,7 +68,7 @@ fun ContactsSheetContent(
         mutableStateOf(startInAddMode || prefillAddress.isNotBlank())
     }
     var editingId by remember { mutableStateOf(0L) }
-    var name by remember { mutableStateOf("") }
+    var name by remember(prefillName) { mutableStateOf(prefillName) }
     var address by remember(prefillAddress) { mutableStateOf(prefillAddress) }
     var note by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -153,6 +156,20 @@ fun ContactsSheetContent(
                 label = { Text("Alamat NEM (Mainnet / Testnet)") },
                 placeholder = { Text("N… atau T… (40 karakter Base32)") },
                 isError = !isAddrValid,
+                trailingIcon = if (onScanForContact != null) {
+                    {
+                        IconButton(
+                            onClick = onScanForContact,
+                            modifier = Modifier.testTag("contact_scan_qr_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = "Scan barcode alamat kontak",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                } else null,
                 supportingText = {
                     if (!isAddrValid) {
                         Text("Format alamat NEM harus 40 karakter Base32 diawali N atau T.")
