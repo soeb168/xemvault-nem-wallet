@@ -102,6 +102,7 @@ fun NodesScreen(
         onDone: (Boolean, String) -> Unit,
     ) -> Unit,
     onDeleteCustomNode: (String) -> Unit,
+    onPingNode: (String) -> Unit = {},
 ) {
     var selectedFilter by remember { mutableStateOf("SEMUA") }
     var showAddNodeSheet by remember { mutableStateOf(false) }
@@ -360,6 +361,7 @@ fun NodesScreen(
                         isScanning = isScanning,
                         onConnect = { onSelectNode(node.url, false) },
                         onSetDefault = { onSelectNode(node.url, true) },
+                        onPing = { onPingNode(node.url) },
                         onDelete = if (node.isCustom) ({ onDeleteCustomNode(node.url) }) else null,
                     )
                 }
@@ -428,6 +430,7 @@ private fun NodeCard(
     isScanning: Boolean,
     onConnect: () -> Unit,
     onSetDefault: () -> Unit,
+    onPing: () -> Unit,
     onDelete: (() -> Unit)?,
 ) {
     val blockLag = if (node.online && highestHeight > 0L && node.blockHeight > 0L) {
@@ -483,6 +486,14 @@ private fun NodeCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onPing, modifier = Modifier.testTag("ping_node_btn")) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Uji koneksi supernode",
+                        tint = NemCyan,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 IconButton(onClick = onSetDefault) {
@@ -588,11 +599,46 @@ private fun AddCustomNodeSheet(
                 url = it
                 errorText = null
             },
-            label = { Text("URL Endpoint Node") },
+            label = { Text("URL Endpoint Supernode / NIS1") },
             placeholder = { Text("https://node-anda.com:7891") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("custom_node_url_input"),
         )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = url.trim().startsWith("https://", true) && url.trim().endsWith(":7891"),
+                onClick = {
+                    val cleanHost = url.trim()
+                        .removePrefix("https://").removePrefix("http://")
+                        .substringBefore('/').substringBefore(':')
+                    if (cleanHost.isNotBlank()) {
+                        url = "https://$cleanHost:7891"
+                    } else {
+                        url = "https://:7891"
+                    }
+                    errorText = null
+                },
+                label = { Text("HTTPS :7891 (SSL)") },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            )
+            FilterChip(
+                selected = url.trim().startsWith("http://", true) && url.trim().endsWith(":7890"),
+                onClick = {
+                    val cleanHost = url.trim()
+                        .removePrefix("https://").removePrefix("http://")
+                        .substringBefore('/').substringBefore(':')
+                    if (cleanHost.isNotBlank()) {
+                        url = "http://$cleanHost:7890"
+                    } else {
+                        url = "http://:7890"
+                    }
+                    errorText = null
+                },
+                label = { Text("HTTP :7890") },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            )
+        }
 
         OutlinedTextField(
             value = region,

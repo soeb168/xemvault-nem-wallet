@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddModerator
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -74,6 +75,7 @@ import com.example.core.security.NemNetwork
 import com.example.core.security.NemQrParser
 import com.example.core.security.ParsedNemQr
 import com.example.ui.components.CameraQrPreview
+import com.example.ui.components.InfoTag
 import com.example.ui.components.ScannerViewfinderOverlay
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.MonoDataText
@@ -92,6 +94,7 @@ private enum class AddWalletStep {
     CHOOSE_METHOD,
     CREATE_NEW_PQ,
     RESTORE_MNEMONIC,
+    IMPORT_PC_WALLET_BETA,
     SCAN_PC_QR,
     DECRYPT_PC_QR,
     CREATE_NEW,
@@ -159,10 +162,23 @@ fun AddWalletSheetContent(
                 )
 
                 MethodChoiceCard(
+                    icon = Icons.Rounded.Computer,
+                    title = "Transfer Wallet dari PC ke HP",
+                    subtitle = "Impor file .wlt NanoWallet, Base64 backup, QR Export PC, atau private key hex secara offline",
+                    badgeText = "NanoWallet .wlt • Offline",
+                    statusPill = "BETA",
+                    accentColor = NemGold,
+                    bgColor = NemGoldDark,
+                    modifier = Modifier.testTag("choose_pc_to_hp_beta_btn"),
+                    onClick = { step = AddWalletStep.IMPORT_PC_WALLET_BETA },
+                )
+
+                MethodChoiceCard(
                     icon = Icons.Rounded.QrCodeScanner,
                     title = "Scan Barcode Wallet XEM PC",
                     subtitle = "Pindai QR Export dari NanoWallet PC (terenkripsi atau alamat publik)",
                     badgeText = "Kompatibel PC",
+                    statusPill = "BETA",
                     accentColor = NemTeal,
                     bgColor = NemTealDark,
                     modifier = Modifier.testTag("choose_scan_qr_wallet_btn"),
@@ -175,6 +191,47 @@ fun AddWalletSheetContent(
                 ) {
                     Text("Tutup")
                 }
+            }
+
+            AddWalletStep.IMPORT_PC_WALLET_BETA -> {
+                ImportPcWalletBetaStep(
+                    onBack = { step = AddWalletStep.CHOOSE_METHOD },
+                    onOpenQrScanner = { step = AddWalletStep.SCAN_PC_QR },
+                    onParsedQr = { parsed, setError ->
+                        when (parsed) {
+                            is ParsedNemQr.AddressOnly -> {
+                                val label = parsed.label ?: "Wallet XEM PC (${parsed.network.label})"
+                                onSubmit(label, parsed.address, null, false, false, "", 0, setError)
+                            }
+                            is ParsedNemQr.PlainPrivateKey -> {
+                                val derived = NemCryptoEngine.deriveFromPrivateKeyHex(parsed.privateKeyHex, parsed.network)
+                                derived.fold(
+                                    onSuccess = { gen ->
+                                        onSubmit(
+                                            parsed.label ?: "Wallet XEM PC (${parsed.network.label})",
+                                            gen.address,
+                                            gen.privateKeyHex,
+                                            false,
+                                            false,
+                                            "",
+                                            0,
+                                            setError,
+                                        )
+                                    },
+                                    onFailure = { err -> setError(err.message ?: "Private key tidak valid") },
+                                )
+                            }
+                            is ParsedNemQr.EncryptedPcWallet -> {
+                                pendingEncryptedQr = parsed
+                                step = AddWalletStep.DECRYPT_PC_QR
+                            }
+                            is ParsedNemQr.Invalid -> setError(parsed.reason)
+                        }
+                    },
+                    onImportedWallet = { label, addr, privKey, setError ->
+                        onSubmit(label, addr, privKey, false, false, "", 0, setError)
+                    },
+                )
             }
 
             AddWalletStep.CREATE_NEW_PQ -> {
@@ -270,6 +327,7 @@ private fun MethodChoiceCard(
     accentColor: Color,
     bgColor: Color,
     modifier: Modifier = Modifier,
+    statusPill: String? = null,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -304,7 +362,15 @@ private fun MethodChoiceCard(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (!statusPill.isNullOrBlank()) {
+                        InfoTag(
+                            text = statusPill,
+                            containerColor = NemGoldDark,
+                            contentColor = NemGold,
+                        )
+                    }
                 }
                 Text(
                     text = subtitle,

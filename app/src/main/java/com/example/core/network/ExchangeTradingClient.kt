@@ -68,6 +68,23 @@ data class ExchangeOrder(
     val status: String,
 )
 
+data class ExchangeCandle(
+    val timestampSec: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+    val volume: Double,
+)
+
+data class ExchangeRecentTrade(
+    val id: String,
+    val price: String,
+    val quantity: String,
+    val side: String, // "BUY" or "SELL"
+    val timestampMs: Long,
+)
+
 /**
  * Live REST API trading client for Poloniex (v3 HMAC-SHA256) and Gate.io (v4 HMAC-SHA512).
  * Security controls:
@@ -119,6 +136,12 @@ class ExchangeTradingClient {
         Types.newParameterizedType(
             List::class.java,
             Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+        )
+    )
+    private val nestedListAdapter = moshi.adapter<List<List<Any?>>>(
+        Types.newParameterizedType(
+            List::class.java,
+            Types.newParameterizedType(List::class.java, Any::class.java)
         )
     )
 
@@ -210,6 +233,99 @@ class ExchangeTradingClient {
             val digest = md.digest(input.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { String.format(Locale.US, "%02x", it) }
         }
+
+        private fun anyToDouble(value: Any?): Double? = when (value) {
+            is Number -> value.toDouble().takeIf { it.isFinite() }
+            is String -> value.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+            else -> null
+        }
+
+        private fun anyToLong(value: Any?): Long? = when (value) {
+            is Number -> value.toLong()
+            is String -> value.trim().toLongOrNull() ?: value.trim().toDoubleOrNull()?.toLong()
+            else -> null
+        }
+
+        /**
+         * Poloniex v3 candles format:
+         * [low, high, open, close, amount, quantity, buyTakerAmount, buyTakerQuantity, tradeCount, ts, weightedAverage, interval, startTime, closeTime]
+         */
+        fun parsePoloniexCandles(rows: List<List<Any?>>): List<ExchangeCandle> =
+            rows.mapNotNull { r ->
+                if (r.size < 10) return@mapNotNull null
+                val low = anyToDouble(r[0]) ?: return@mapNotNull null
+                val high = anyToDouble(r[1]) ?: return@mapNotNull null
+                val open = anyToDouble(r[2]) ?: return@mapNotNull null
+                val close = anyToDouble(r[3]) ?: return@mapNotNull null
+                val vol = anyToDouble(r[5]) ?: anyToDouble(r[4]) ?: 0.0
+                val rawTs = anyToLong(r[9]) ?: anyToLong(r.getOrNull(12)) ?: 0L
+                val tsSec = if (rawTs > 10_000_000_000L) rawTs / 1000L else rawTs
+                ExchangeCandle(
+                    timestampSec = tsSec,
+                    open = open,
+                    high = maxOf(high, open, close, low),
+                    low = minOf(low, open, close, high),
+                    close = close,
+                    volume = vol.coerceAtLeast(0.0),
+                )
+            }.sortedBy { it.timestampSec }
+
+        /**
+         * Gate.io v4 candlesticks format:
+         * [timestampSec, quoteVolume, close, high, low, open, baseVolume, closed]
+         */
+        fun parseGateIoCandles(rows: List<List<Any?>>): List<ExchangeCandle> =
+            rows.mapNotNull { r ->
+                if (r.size < 6) return@mapNotNull null
+                val rawTs = anyToLong(r[0]) ?: 0L
+                val tsSec = if (rawTs > 10_000_000_000L) rawTs / 1000L else rawTs
+                val quoteVol = anyToDouble(r[1]) ?: 0.0
+                val close = anyToDouble(r[2]) ?: return@mapNotNull null
+                val high = anyToDouble(r[3]) ?: return@mapNotNull null
+                val low = anyToDouble(r[4]) ?: return@mapNotNull null
+                val open = anyToDouble(r[5]) ?: return@mapNotNull null
+                val baseVol = anyToDouble(r.getOrNull(6)) ?: quoteVol
+                ExchangeCandle(
+                    timestampSec = tsSec,
+                    open = open,
+                    high = maxOf(high, open, close, low),
+                    low = minOf(low, open, close, high),
+                    close = close,
+                    volume = baseVol.coerceAtLeast(0.0),
+                )
+            }.sortedBy { it.timestampSec }
+
+        fun parsePoloniexTrades(rows: List<Map<String, Any?>>): List<ExchangeRecentTrade> =
+            rows.mapNotNull { t ->
+                val price = t["price"]?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val qty = t["quantity"]?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val side = (t["takerSide"] as? String)?.uppercase(Locale.US)?.takeIf { it == "BUY" || it == "SELL" } ?: "BUY"
+                val ts = anyToLong(t["ts"]) ?: anyToLong(t["createTime"]) ?: 0L
+                ExchangeRecentTrade(
+                    id = t["id"]?.toString() ?: "${price}_${ts}",
+                    price = price,
+                    quantity = qty,
+                    side = side,
+                    timestampMs = ts,
+                )
+            }.sortedByDescending { it.timestampMs }
+
+        fun parseGateIoTrades(rows: List<Map<String, Any?>>): List<ExchangeRecentTrade> =
+            rows.mapNotNull { t ->
+                val price = t["price"]?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val qty = t["amount"]?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val side = (t["side"] as? String)?.uppercase(Locale.US)?.takeIf { it == "BUY" || it == "SELL" } ?: "BUY"
+                val tsMs = anyToLong(t["create_time_ms"])
+                    ?: anyToLong(t["create_time"])?.let { if (it < 10_000_000_000L) it * 1000L else it }
+                    ?: 0L
+                ExchangeRecentTrade(
+                    id = t["id"]?.toString() ?: "${price}_${tsMs}",
+                    price = price,
+                    quantity = qty,
+                    side = side,
+                    timestampMs = tsMs,
+                )
+            }.sortedByDescending { it.timestampMs }
     }
 
     suspend fun fetchTicker(exchange: ExchangeId, rawSymbol: String): Result<ExchangeTicker> =
@@ -288,6 +404,67 @@ class ExchangeTradingClient {
                 }
             }
         }
+
+    suspend fun fetchCandles(
+        exchange: ExchangeId,
+        rawSymbol: String,
+        timeframe: String = "1H",
+        limit: Int = 48,
+    ): Result<List<ExchangeCandle>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val symbol = normalizePair(rawSymbol)
+            val safeLimit = limit.coerceIn(12, 100)
+            when (exchange) {
+                ExchangeId.POLONIEX -> {
+                    val interval = when (timeframe.uppercase(Locale.US)) {
+                        "15M" -> "MINUTE_15"
+                        "4H" -> "HOUR_4"
+                        "1D" -> "DAY_1"
+                        else -> "HOUR_1"
+                    }
+                    val url = validatedUrl("${exchange.baseUrl}/markets/$symbol/candles?interval=$interval&limit=$safeLimit")
+                    val body = executeGet(url)
+                    val rows = nestedListAdapter.fromJson(body).orEmpty()
+                    parsePoloniexCandles(rows)
+                }
+                ExchangeId.GATE_IO -> {
+                    val interval = when (timeframe.uppercase(Locale.US)) {
+                        "15M" -> "15m"
+                        "4H" -> "4h"
+                        "1D" -> "1d"
+                        else -> "1h"
+                    }
+                    val url = validatedUrl("${exchange.baseUrl}/api/v4/spot/candlesticks?currency_pair=$symbol&interval=$interval&limit=$safeLimit")
+                    val body = executeGet(url)
+                    val rows = nestedListAdapter.fromJson(body).orEmpty()
+                    parseGateIoCandles(rows)
+                }
+            }
+        }
+    }
+
+    suspend fun fetchRecentTrades(
+        exchange: ExchangeId,
+        rawSymbol: String,
+        limit: Int = 15,
+    ): Result<List<ExchangeRecentTrade>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val symbol = normalizePair(rawSymbol)
+            val safeLimit = limit.coerceIn(5, 40)
+            when (exchange) {
+                ExchangeId.POLONIEX -> {
+                    val url = validatedUrl("${exchange.baseUrl}/markets/$symbol/trades?limit=$safeLimit")
+                    val body = executeGet(url)
+                    parsePoloniexTrades(listAdapter.fromJson(body).orEmpty())
+                }
+                ExchangeId.GATE_IO -> {
+                    val url = validatedUrl("${exchange.baseUrl}/api/v4/spot/trades?currency_pair=$symbol&limit=$safeLimit")
+                    val body = executeGet(url)
+                    parseGateIoTrades(listAdapter.fromJson(body).orEmpty())
+                }
+            }
+        }
+    }
 
     suspend fun fetchBalances(exchange: ExchangeId, creds: ExchangeCredentials): Result<List<ExchangeBalance>> =
         withContext(Dispatchers.IO) {

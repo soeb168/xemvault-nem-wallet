@@ -450,6 +450,13 @@ private fun PayoutRuleCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
+                        text = rule.nodeUrl,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
                         text = "Payout ke: ${NemAddressValidator.shortenAddress(rule.payoutAddress)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -561,9 +568,9 @@ private fun AddPayoutRuleSheet(
         setError: (String) -> Unit,
     ) -> Unit,
 ) {
-    val firstNode = nodes.firstOrNull()
-    var selectedNodeUrl by remember { mutableStateOf(firstNode?.url.orEmpty()) }
-    var selectedNodeName by remember { mutableStateOf(firstNode?.name ?: "Node NIS1") }
+    val firstNode = nodes.firstOrNull { it.online } ?: nodes.firstOrNull()
+    var selectedNodeUrl by remember(nodes.isEmpty()) { mutableStateOf(firstNode?.url.orEmpty()) }
+    var selectedNodeName by remember(nodes.isEmpty()) { mutableStateOf(firstNode?.name ?: "Supernode NIS1") }
     var payoutAddress by remember { mutableStateOf(defaultAddress) }
     var thresholdStr by remember { mutableStateOf("5") }
     var intervalMin by remember { mutableIntStateOf(15) }
@@ -583,27 +590,42 @@ private fun AddPayoutRuleSheet(
             color = MaterialTheme.colorScheme.onSurface,
         )
 
-        Text(
-            text = "Pilih Node Sumber",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            nodes.forEach { n ->
-                FilterChip(
-                    selected = selectedNodeUrl == n.url,
-                    onClick = {
-                        selectedNodeUrl = n.url
-                        selectedNodeName = n.name
-                    },
-                    label = { Text(n.name) },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                )
+        if (nodes.isNotEmpty()) {
+            Text(
+                text = "Pilih Node / Supernode Tersimpan",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                nodes.forEach { n ->
+                    FilterChip(
+                        selected = selectedNodeUrl == n.url,
+                        onClick = {
+                            selectedNodeUrl = n.url
+                            selectedNodeName = n.name
+                            errorMsg = null
+                        },
+                        label = { Text(n.name) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    )
+                }
             }
         }
+
+        OutlinedTextField(
+            value = selectedNodeUrl,
+            onValueChange = {
+                selectedNodeUrl = it
+                errorMsg = null
+            },
+            label = { Text("URL Supernode / Node NIS1") },
+            placeholder = { Text("https://supernode-anda.com:7891") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("payout_node_url_input"),
+        )
 
         OutlinedTextField(
             value = payoutAddress,
@@ -666,7 +688,10 @@ private fun AddPayoutRuleSheet(
             Button(
                 onClick = {
                     val threshold = thresholdStr.toDoubleOrNull() ?: 5.0
-                    onSave(selectedNodeUrl, selectedNodeName, payoutAddress, threshold, intervalMin, webhookUrl) { err ->
+                    val derivedName = selectedNodeName.ifBlank {
+                        selectedNodeUrl.removePrefix("https://").removePrefix("http://").substringBefore('/').take(28)
+                    }
+                    onSave(selectedNodeUrl.trim(), derivedName, payoutAddress, threshold, intervalMin, webhookUrl) { err ->
                         errorMsg = err
                     }
                 },

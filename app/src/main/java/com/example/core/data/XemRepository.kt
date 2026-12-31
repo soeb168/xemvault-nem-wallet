@@ -492,14 +492,20 @@ class XemRepository(
     ): Result<NodeEntity> {
         val validUrl = NemAddressValidator.validateNodeUrl(rawUrl)
             .getOrElse { return Result.failure(it) }
-        val cleanName = name.trim().ifBlank { "Node Kustom" }
-        val cleanRegion = region.trim().ifBlank { "Kustom" }
         val probe = nisClient.probeNode(validUrl)
+        val detectedNetwork = when (probe.networkId) {
+            104 -> "MAINNET"
+            -104 -> "TESTNET"
+            else -> network
+        }
+        val cleanName = name.trim()
+            .ifBlank { probe.nodeIdentityName?.takeIf { it.isNotBlank() }?.take(32) ?: "Supernode Kustom" }
+        val cleanRegion = region.trim().ifBlank { "Supernode" }
         val entity = NodeEntity(
             url = validUrl,
             name = cleanName,
             region = cleanRegion,
-            network = network,
+            network = detectedNetwork,
             isCustom = true,
             isDefault = setAsDefault,
             isTls = NemAddressValidator.isSecureHttps(validUrl),
@@ -514,9 +520,36 @@ class XemRepository(
         if (setAsDefault) {
             nodeDao.setDefaultNode(validUrl)
             prefs.setDefaultNodeUrl(validUrl)
+            prefs.setActiveNodeUrl(validUrl)
             prefs.setAutoNode(false)
+            if (detectedNetwork != prefs.preferences.first().selectedNetwork) {
+                prefs.setSelectedNetwork(detectedNetwork)
+            }
         }
         return Result.success(entity)
+    }
+
+    suspend fun pingSingleNode(url: String): Result<NodeEntity> {
+        val existing = nodeDao.getByUrl(url)
+            ?: return Result.failure(IllegalArgumentException("Node tidak ditemukan."))
+        val probe = nisClient.probeNode(url)
+        val detectedNetwork = when (probe.networkId) {
+            104 -> "MAINNET"
+            -104 -> "TESTNET"
+            else -> existing.network
+        }
+        val updated = existing.copy(
+            network = detectedNetwork,
+            online = probe.online,
+            latencyMs = probe.latencyMs,
+            blockHeight = probe.blockHeight,
+            nodeVersion = probe.nodeVersion,
+            isTls = probe.isTls,
+            lastCheckedMs = System.currentTimeMillis(),
+            statusMessage = probe.statusMessage,
+        )
+        nodeDao.upsert(updated)
+        return Result.success(updated)
     }
 
     suspend fun selectManualNode(url: String, setAsDefault: Boolean) {
@@ -947,6 +980,8 @@ class XemRepository(
         syncIntervalMinutes: Int,
         payoutEndpointUrl: String,
     ): Result<Long> {
+        val validNodeUrl = NemAddressValidator.validateNodeUrl(nodeUrl)
+            .getOrElse { return Result.failure(IllegalArgumentException("URL node / supernode tidak valid: ${it.message}")) }
         val cleanAddress = NemAddressValidator.normalizeAddress(payoutAddress)
         if (!NemAddressValidator.isValidAddress(cleanAddress)) {
             return Result.failure(IllegalArgumentException("Alamat payout NEM tidak valid."))
@@ -957,11 +992,14 @@ class XemRepository(
         } else {
             ""
         }
+        val cleanNodeName = nodeName.trim().ifBlank {
+            validNodeUrl.removePrefix("https://").removePrefix("http://").substringBefore('/').take(32)
+        }
         val thresholdMicro = (minThresholdXem.coerceAtLeast(0.05) * NemAddressValidator.MICRO_XEM_PER_XEM).toLong()
         val id = payoutDao.upsert(
             PayoutRuleEntity(
-                nodeUrl = nodeUrl,
-                nodeName = nodeName,
+                nodeUrl = validNodeUrl,
+                nodeName = cleanNodeName,
                 payoutAddress = cleanAddress,
                 minThresholdMicro = thresholdMicro,
                 syncIntervalMinutes = syncIntervalMinutes.coerceIn(5, 1440),
@@ -987,40 +1025,57 @@ class XemRepository(
     }
 
     /**
-     * Checks each payout rule's connected NIS1 node and optional payout webhook
-     * endpoint in parallel, recording real HTTP latency and on-chain harvested XEM.
+     * Checks each payout rule's connected NIS1 supernode (via /heartbeat + /chain/height fallback)
+     * and optional custom payout webhook endpoint in parallel, with failover for /account/harvests.
      */
     suspend fun syncAllPayoutRules(): Int = coroutineScope {
         val rules = payoutDao.getAll()
         if (rules.isEmpty()) return@coroutineScope 0
+        val onlineFallbackNodes = nodeDao.getAll()
+            .filter { it.online }
+            .sortedWith(compareBy<NodeEntity> { !it.isTls }.thenBy { it.latencyMs })
         val jobs = rules.map { rule ->
             async {
+                val usingCustomWebhook = rule.payoutEndpointUrl.isNotBlank()
                 val targetUrl = rule.payoutEndpointUrl.ifBlank { rule.nodeUrl }
-                val pingRes = nisClient.pingPayoutEndpoint(targetUrl)
-                val harvestRes = nisClient.getHarvests(rule.nodeUrl, rule.payoutAddress)
+                val pingRes = nisClient.pingPayoutEndpoint(
+                    endpointUrl = targetUrl,
+                    isNisNode = !usingCustomWebhook,
+                )
+                val targetNet = NemAddressValidator.detectNetwork(rule.payoutAddress)?.name
+                var harvestRes = nisClient.getHarvests(rule.nodeUrl, rule.payoutAddress)
+                if (harvestRes.isFailure) {
+                    val failoverNode = onlineFallbackNodes.firstOrNull {
+                        it.url != rule.nodeUrl && (targetNet == null || it.network == targetNet)
+                    }
+                    if (failoverNode != null) {
+                        harvestRes = nisClient.getHarvests(failoverNode.url, rule.payoutAddress)
+                    }
+                }
                 val totalReward = harvestRes.getOrNull()?.sumOf { it.totalFee } ?: rule.trackedRewardMicro
                 val nowMs = System.currentTimeMillis()
                 val updated = pingRes.fold(
                     onSuccess = { (code, latency) ->
+                        val label = when {
+                            code in 200..299 && !usingCustomWebhook -> "Supernode Aktif · HTTP $code (${latency} ms)"
+                            code in 200..299 -> "Webhook Aktif · HTTP $code (${latency} ms)"
+                            else -> "Respon HTTP $code"
+                        }
                         rule.copy(
                             lastPingCode = code,
                             lastPingLatencyMs = latency,
                             lastCheckedMs = nowMs,
                             trackedRewardMicro = totalReward,
-                            statusLabel = if (code in 200..299) {
-                                "Aktif · HTTP $code (${latency} ms)"
-                            } else {
-                                "Respon HTTP $code"
-                            },
+                            statusLabel = label,
                         )
                     },
-                    onFailure = {
+                    onFailure = { err ->
                         rule.copy(
                             lastPingCode = 0,
                             lastPingLatencyMs = 0L,
                             lastCheckedMs = nowMs,
                             trackedRewardMicro = totalReward,
-                            statusLabel = "Tidak terjangkau",
+                            statusLabel = "Tidak terjangkau: ${err.message?.take(36) ?: "timeout"}",
                         )
                     },
                 )

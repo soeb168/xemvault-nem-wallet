@@ -377,6 +377,25 @@ class XemViewModel(
         }
     }
 
+    fun pingNode(url: String) {
+        viewModelScope.launch {
+            val res = repository.pingSingleNode(url)
+            res.fold(
+                onSuccess = { node ->
+                    val msg = if (node.online) {
+                        "${node.name} aktif · ${node.latencyMs} ms · Blok #${node.blockHeight}"
+                    } else {
+                        "${node.name} offline: ${node.statusMessage}"
+                    }
+                    _messages.emit(msg)
+                },
+                onFailure = { err ->
+                    _messages.emit(err.message ?: "Gagal menguji node")
+                },
+            )
+        }
+    }
+
     fun addWallet(
         label: String,
         address: String,

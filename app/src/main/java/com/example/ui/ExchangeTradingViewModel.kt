@@ -5,13 +5,17 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.data.PreferencesStore
 import com.example.core.network.ExchangeBalance
+import com.example.core.network.ExchangeCandle
 import com.example.core.network.ExchangeCredentials
 import com.example.core.network.ExchangeId
 import com.example.core.network.ExchangeOrder
 import com.example.core.network.ExchangeOrderBook
+import com.example.core.network.ExchangeRecentTrade
 import com.example.core.network.ExchangeTicker
 import com.example.core.network.ExchangeTradingClient
 import com.example.core.security.KeystoreVault
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,13 +26,17 @@ import kotlinx.coroutines.launch
 data class TradingUiState(
     val selectedExchange: ExchangeId = ExchangeId.POLONIEX,
     val selectedSymbol: String = "XEM_USDT",
+    val selectedTimeframe: String = "1H",
     val ticker: ExchangeTicker? = null,
     val orderBook: ExchangeOrderBook? = null,
+    val candles: List<ExchangeCandle> = emptyList(),
+    val recentTrades: List<ExchangeRecentTrade> = emptyList(),
     val balances: List<ExchangeBalance> = emptyList(),
     val openOrders: List<ExchangeOrder> = emptyList(),
     val isPoloniexConnected: Boolean = false,
     val isGateIoConnected: Boolean = false,
     val isLoadingMarket: Boolean = false,
+    val isLoadingCandles: Boolean = false,
     val isLoadingAccount: Boolean = false,
     val isSubmittingOrder: Boolean = false,
     val publicIpAddress: String? = null,
@@ -74,6 +82,8 @@ class ExchangeTradingViewModel(
                 selectedExchange = exchange,
                 ticker = null,
                 orderBook = null,
+                candles = emptyList(),
+                recentTrades = emptyList(),
                 balances = emptyList(),
                 openOrders = emptyList(),
                 errorMessage = null,
@@ -87,27 +97,75 @@ class ExchangeTradingViewModel(
     fun selectSymbol(symbol: String) {
         val clean = symbol.trim().uppercase()
         if (clean.isEmpty()) return
-        _uiState.update { it.copy(selectedSymbol = clean, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                selectedSymbol = clean,
+                candles = emptyList(),
+                recentTrades = emptyList(),
+                errorMessage = null,
+            )
+        }
         refreshMarket()
         refreshAccountIfConnected()
     }
 
+    fun selectTimeframe(timeframe: String) {
+        val norm = timeframe.trim().uppercase()
+        if (norm !in setOf("15M", "1H", "4H", "1D")) return
+        if (_uiState.value.selectedTimeframe == norm && _uiState.value.candles.isNotEmpty()) return
+        val ex = _uiState.value.selectedExchange
+        val sym = _uiState.value.selectedSymbol
+        _uiState.update { it.copy(selectedTimeframe = norm, isLoadingCandles = true) }
+        viewModelScope.launch {
+            val candleRes = tradingClient.fetchCandles(ex, sym, norm)
+            _uiState.update { curr ->
+                if (curr.selectedExchange == ex && curr.selectedSymbol == sym && curr.selectedTimeframe == norm) {
+                    curr.copy(
+                        candles = candleRes.getOrNull() ?: curr.candles,
+                        isLoadingCandles = false,
+                    )
+                } else {
+                    curr
+                }
+            }
+        }
+    }
+
     fun refreshMarket() {
         val state = _uiState.value
+        val ex = state.selectedExchange
+        val sym = state.selectedSymbol
+        val tf = state.selectedTimeframe
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMarket = true, errorMessage = null) }
-            val tickerRes = tradingClient.fetchTicker(state.selectedExchange, state.selectedSymbol)
-            val bookRes = tradingClient.fetchOrderBook(state.selectedExchange, state.selectedSymbol)
+            _uiState.update { it.copy(isLoadingMarket = true, isLoadingCandles = true, errorMessage = null) }
+            val (tickerRes, bookRes, candlesRes, tradesRes) = coroutineScope {
+                val tDef = async { tradingClient.fetchTicker(ex, sym) }
+                val bDef = async { tradingClient.fetchOrderBook(ex, sym) }
+                val cDef = async { tradingClient.fetchCandles(ex, sym, tf) }
+                val trDef = async { tradingClient.fetchRecentTrades(ex, sym) }
+                MarketSnapshot(tDef.await(), bDef.await(), cDef.await(), trDef.await())
+            }
             _uiState.update { curr ->
+                if (curr.selectedExchange != ex || curr.selectedSymbol != sym) return@update curr
                 curr.copy(
                     ticker = tickerRes.getOrNull() ?: curr.ticker,
                     orderBook = bookRes.getOrNull() ?: curr.orderBook,
+                    candles = candlesRes.getOrNull() ?: curr.candles,
+                    recentTrades = tradesRes.getOrNull() ?: curr.recentTrades,
                     isLoadingMarket = false,
+                    isLoadingCandles = false,
                     errorMessage = tickerRes.exceptionOrNull()?.message,
                 )
             }
         }
     }
+
+    private data class MarketSnapshot(
+        val ticker: Result<ExchangeTicker>,
+        val book: Result<ExchangeOrderBook>,
+        val candles: Result<List<ExchangeCandle>>,
+        val trades: Result<List<ExchangeRecentTrade>>,
+    )
 
     fun refreshPublicIp() {
         viewModelScope.launch {

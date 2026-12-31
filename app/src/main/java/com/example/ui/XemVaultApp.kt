@@ -525,12 +525,14 @@ fun XemVaultApp(
                                 onSelectNode = viewModel::selectNode,
                                 onAddCustomNode = viewModel::addCustomNode,
                                 onDeleteCustomNode = viewModel::deleteCustomNode,
+                                onPingNode = viewModel::pingNode,
                             )
 
                             VaultDestination.TRADING -> TradingScreen(
                                 uiState = tradingUiState,
                                 onSelectExchange = tradingViewModel::selectExchange,
                                 onSelectSymbol = tradingViewModel::selectSymbol,
+                                onSelectTimeframe = tradingViewModel::selectTimeframe,
                                 onRefreshMarket = tradingViewModel::refreshMarket,
                                 onRefreshAccount = tradingViewModel::refreshAccountIfConnected,
                                 onRefreshPublicIp = tradingViewModel::refreshPublicIp,

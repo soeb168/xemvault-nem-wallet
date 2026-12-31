@@ -4,6 +4,9 @@ import com.example.core.security.NemAddressValidator
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -161,27 +164,33 @@ class NemScanNodeFetcher {
             }
         }
 
-        // 2) Native NIS1 peer-list discovery from known seed/online nodes (Mainnet & Testnet)
+        // 2) Native NIS1 peer-list discovery in parallel from known seed/online nodes (Mainnet & Testnet)
         if (discovered.size < maxNodes) {
-            for (seedUrl in seedNodeUrls.distinct().take(4)) {
-                if (discovered.size >= maxNodes) break
-                val validSeed = NemAddressValidator.validateNodeUrl(seedUrl).getOrNull() ?: continue
-                val cleanBase = validSeed.trimEnd('/')
-                for (path in listOf("/node/peer-list/reachable", "/node/peer-list/all")) {
-                    runCatching {
-                        val req = Request.Builder().url("$cleanBase$path").get().build()
-                        peerClient.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) return@use
-                            val body = readBodyBounded(resp.body)
-                            extractNodesFromPeerListJson(body, network).forEach { node ->
-                                if (discovered.size < maxNodes) {
-                                    discovered.putIfAbsent(node.url, node)
+            val validSeeds = seedNodeUrls.distinct()
+                .mapNotNull { NemAddressValidator.validateNodeUrl(it).getOrNull()?.trimEnd('/') }
+                .take(5)
+            val peerNodes = coroutineScope {
+                validSeeds.map { cleanBase ->
+                    async {
+                        val found = mutableListOf<DiscoveredNode>()
+                        for (path in listOf("/node/peer-list/reachable", "/node/peer-list/all")) {
+                            runCatching {
+                                val req = Request.Builder().url("$cleanBase$path").get().build()
+                                peerClient.newCall(req).execute().use { resp ->
+                                    if (!resp.isSuccessful) return@use
+                                    val body = readBodyBounded(resp.body)
+                                    found.addAll(extractNodesFromPeerListJson(body, network))
                                 }
                             }
+                            if (found.isNotEmpty()) break
                         }
+                        found
                     }
-                    if (discovered.size >= maxNodes) break
-                }
+                }.awaitAll().flatten()
+            }
+            for (node in peerNodes) {
+                if (discovered.size >= maxNodes) break
+                discovered.putIfAbsent(node.url, node)
             }
         }
 

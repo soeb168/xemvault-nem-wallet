@@ -194,7 +194,7 @@ fun WalletsScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Buat wallet baru tahan kuantum atau hubungkan lewat Scan QR NanoWallet PC.",
+                                text = "Buat wallet baru tahan kuantum atau transfer wallet dari PC ke HP (.wlt / QR — BETA).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

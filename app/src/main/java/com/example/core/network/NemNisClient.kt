@@ -23,6 +23,7 @@ data class NodeProbeResult(
     val nodeIdentityName: String?,
     val statusMessage: String,
     val isTls: Boolean,
+    val networkId: Int = 0,
 )
 
 /**
@@ -101,8 +102,8 @@ class NemNisClient {
         .build()
 
     private val probeClient: OkHttpClient = httpClient.newBuilder()
-        .connectTimeout(3_500, TimeUnit.MILLISECONDS)
-        .readTimeout(3_500, TimeUnit.MILLISECONDS)
+        .connectTimeout(5_000, TimeUnit.MILLISECONDS)
+        .readTimeout(5_500, TimeUnit.MILLISECONDS)
         .build()
 
     private val noRedirectClient: OkHttpClient = httpClient.newBuilder()
@@ -142,24 +143,65 @@ class NemNisClient {
         val startNs = System.nanoTime()
         try {
             val hbReq = Request.Builder().url("$cleanUrl/heartbeat").get().build()
-            val hbBody = probeClient.newCall(hbReq).execute().use { resp ->
-                if (!resp.isSuccessful) {
+            var hbOk = false
+            var hbStatusCode = 0
+            var hbStatusMsg = ""
+            runCatching {
+                probeClient.newCall(hbReq).execute().use { resp ->
+                    hbStatusCode = resp.code
+                    if (resp.isSuccessful) {
+                        val hbBody = resp.body?.string().orEmpty()
+                        val heartbeat = runCatching { heartbeatAdapter.fromJson(hbBody) }.getOrNull()
+                        if (heartbeat != null && heartbeat.code == 1) {
+                            hbOk = true
+                        } else {
+                            hbStatusMsg = heartbeat?.message ?: "Node tidak siap"
+                        }
+                    } else {
+                        hbStatusMsg = "HTTP ${resp.code}"
+                    }
+                }
+            }.onFailure { err ->
+                hbStatusMsg = err.message?.take(48) ?: "Timeout"
+            }
+
+            // Some reverse-proxied supernodes block or alter /heartbeat while still serving /chain/height and /node/info.
+            if (!hbOk && hbStatusCode in listOf(0, 404, 405, 501)) {
+                val (fallbackHeight, fallbackInfo) = coroutineScope {
+                    val hDef = async {
+                        runCatching {
+                            val hReq = Request.Builder().url("$cleanUrl/chain/height").get().build()
+                            probeClient.newCall(hReq).execute().use { resp ->
+                                if (!resp.isSuccessful) 0L
+                                else heightAdapter.fromJson(resp.body?.string().orEmpty())?.height ?: 0L
+                            }
+                        }.getOrDefault(0L)
+                    }
+                    val iDef = async {
+                        runCatching {
+                            val iReq = Request.Builder().url("$cleanUrl/node/info").get().build()
+                            probeClient.newCall(iReq).execute().use { resp ->
+                                if (!resp.isSuccessful) null
+                                else nodeInfoAdapter.fromJson(resp.body?.string().orEmpty())
+                            }
+                        }.getOrNull()
+                    }
+                    hDef.await() to iDef.await()
+                }
+                val latencyMs = elapsedMs(startNs)
+                if (fallbackHeight > 0L || fallbackInfo?.metaData?.version != null) {
                     return@withContext NodeProbeResult(
                         url = cleanUrl,
-                        online = false,
-                        latencyMs = elapsedMs(startNs),
-                        blockHeight = 0L,
-                        nodeVersion = "—",
-                        nodeIdentityName = null,
-                        statusMessage = "HTTP ${resp.code}",
+                        online = true,
+                        latencyMs = latencyMs,
+                        blockHeight = fallbackHeight,
+                        nodeVersion = fallbackInfo?.metaData?.version ?: "NIS1",
+                        nodeIdentityName = fallbackInfo?.identity?.name,
+                        statusMessage = "Aktif",
                         isTls = isTls,
+                        networkId = fallbackInfo?.metaData?.networkId ?: 0,
                     )
                 }
-                resp.body?.string().orEmpty()
-            }
-            val latencyMs = elapsedMs(startNs)
-            val heartbeat = runCatching { heartbeatAdapter.fromJson(hbBody) }.getOrNull()
-            if (heartbeat == null || heartbeat.code != 1) {
                 return@withContext NodeProbeResult(
                     url = cleanUrl,
                     online = false,
@@ -167,26 +209,46 @@ class NemNisClient {
                     blockHeight = 0L,
                     nodeVersion = "—",
                     nodeIdentityName = null,
-                    statusMessage = heartbeat?.message ?: "Node tidak siap",
+                    statusMessage = hbStatusMsg.ifBlank { "Node tidak merespon" },
                     isTls = isTls,
                 )
             }
 
-            val height = runCatching {
-                val hReq = Request.Builder().url("$cleanUrl/chain/height").get().build()
-                probeClient.newCall(hReq).execute().use { resp ->
-                    if (!resp.isSuccessful) 0L
-                    else heightAdapter.fromJson(resp.body?.string().orEmpty())?.height ?: 0L
-                }
-            }.getOrDefault(0L)
+            val latencyMs = elapsedMs(startNs)
+            if (!hbOk) {
+                return@withContext NodeProbeResult(
+                    url = cleanUrl,
+                    online = false,
+                    latencyMs = latencyMs,
+                    blockHeight = 0L,
+                    nodeVersion = "—",
+                    nodeIdentityName = null,
+                    statusMessage = hbStatusMsg.ifBlank { "Node tidak siap" },
+                    isTls = isTls,
+                )
+            }
 
-            val info = runCatching {
-                val iReq = Request.Builder().url("$cleanUrl/node/info").get().build()
-                probeClient.newCall(iReq).execute().use { resp ->
-                    if (!resp.isSuccessful) null
-                    else nodeInfoAdapter.fromJson(resp.body?.string().orEmpty())
+            val (height, info) = coroutineScope {
+                val hDef = async {
+                    runCatching {
+                        val hReq = Request.Builder().url("$cleanUrl/chain/height").get().build()
+                        probeClient.newCall(hReq).execute().use { resp ->
+                            if (!resp.isSuccessful) 0L
+                            else heightAdapter.fromJson(resp.body?.string().orEmpty())?.height ?: 0L
+                        }
+                    }.getOrDefault(0L)
                 }
-            }.getOrNull()
+                val iDef = async {
+                    runCatching {
+                        val iReq = Request.Builder().url("$cleanUrl/node/info").get().build()
+                        probeClient.newCall(iReq).execute().use { resp ->
+                            if (!resp.isSuccessful) null
+                            else nodeInfoAdapter.fromJson(resp.body?.string().orEmpty())
+                        }
+                    }.getOrNull()
+                }
+                hDef.await() to iDef.await()
+            }
 
             NodeProbeResult(
                 url = cleanUrl,
@@ -197,6 +259,7 @@ class NemNisClient {
                 nodeIdentityName = info?.identity?.name,
                 statusMessage = "Aktif",
                 isTls = isTls,
+                networkId = info?.metaData?.networkId ?: 0,
             )
         } catch (e: IOException) {
             NodeProbeResult(
@@ -318,17 +381,37 @@ class NemNisClient {
     }
 
     /**
-     * Checks a user-configured custom payout endpoint URL via HTTP GET/HEAD.
-     * Never sends private keys or wallet secrets.
+     * Checks a user-configured custom payout endpoint URL or NIS1 supernode via HTTP GET.
+     * For NIS1 supernodes (isNisNode = true), checks `/heartbeat` (and `/chain/height` fallback)
+     * instead of `/` which commonly returns HTTP 404. Never sends private keys or wallet secrets.
      */
-    suspend fun pingPayoutEndpoint(endpointUrl: String): Result<Pair<Int, Long>> =
+    suspend fun pingPayoutEndpoint(
+        endpointUrl: String,
+        isNisNode: Boolean = false,
+    ): Result<Pair<Int, Long>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val validUrl = com.example.core.security.NemAddressValidator.validateNodeUrl(endpointUrl).getOrThrow()
+                val cleanBase = validUrl.trimEnd('/')
                 val startNs = System.nanoTime()
-                val req = Request.Builder().url(validUrl).get().build()
-                noRedirectClient.newCall(req).execute().use { resp ->
-                    Pair(resp.code, elapsedMs(startNs))
+                if (isNisNode) {
+                    val hbReq = Request.Builder().url("$cleanBase/heartbeat").get().build()
+                    val hbRes = runCatching {
+                        probeClient.newCall(hbReq).execute().use { resp -> resp.code }
+                    }.getOrNull()
+                    if (hbRes != null && hbRes in 200..299) {
+                        return@runCatching Pair(hbRes, elapsedMs(startNs))
+                    }
+                    // Fallback to /chain/height for reverse-proxied supernodes
+                    val heightReq = Request.Builder().url("$cleanBase/chain/height").get().build()
+                    probeClient.newCall(heightReq).execute().use { resp ->
+                        Pair(resp.code, elapsedMs(startNs))
+                    }
+                } else {
+                    val req = Request.Builder().url(validUrl).get().build()
+                    noRedirectClient.newCall(req).execute().use { resp ->
+                        Pair(resp.code, elapsedMs(startNs))
+                    }
                 }
             }
         }
