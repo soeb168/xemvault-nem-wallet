@@ -126,6 +126,18 @@ class XemViewModel(
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var autoSyncJob: Job? = null
+    private var pendingConfirmJob: Job? = null
+
+    private fun schedulePendingConfirmationSync(address: String) {
+        if (address.isBlank()) return
+        pendingConfirmJob?.cancel()
+        pendingConfirmJob = viewModelScope.launch {
+            for (waitMs in listOf(4_000L, 16_000L, 35_000L)) {
+                delay(waitMs)
+                runCatching { repository.syncWalletWithFailover(address) }
+            }
+        }
+    }
 
     private val activeTransactionsFlow = repository.activeWallet.flatMapLatest { wallet ->
         if (wallet == null) flowOf(emptyList()) else repository.observeTransactions(wallet.address)
@@ -507,12 +519,16 @@ class XemViewModel(
             broadcastingFlow.value = false
             result.fold(
                 onSuccess = { res ->
-                    val hash = res.transactionHash?.data?.take(14).orEmpty()
+                    val fullHash = res.transactionHash?.data.orEmpty()
+                    val shortHash = fullHash.take(14)
                     val ok = res.code == 1
                     val msg = if (ok) {
-                        "Transaksi berhasil dikirim ke jaringan! Hash: $hash…"
+                        "Transaksi tercatat & menunggu konfirmasi blok! Hash: $shortHash…"
                     } else {
                         "Node menolak: ${res.message ?: "Kode ${res.code}"}"
+                    }
+                    if (ok) {
+                        uiState.value.activeWallet?.address?.let { schedulePendingConfirmationSync(it) }
                     }
                     _messages.emit(msg)
                     onResult(ok, msg)
@@ -571,7 +587,7 @@ class XemViewModel(
         recipientAddress: String,
         amountMicro: Long,
         plainMessage: String,
-        onResult: (Boolean, String) -> Unit,
+        onResult: (Boolean, String, String) -> Unit,
     ) {
         if (broadcastingFlow.value) return
         viewModelScope.launch {
@@ -580,20 +596,24 @@ class XemViewModel(
             broadcastingFlow.value = false
             result.fold(
                 onSuccess = { res ->
-                    val hash = res.transactionHash?.data?.take(14).orEmpty()
+                    val fullHash = res.transactionHash?.data.orEmpty()
+                    val shortHash = fullHash.take(14)
                     val ok = res.code == 1
                     val msg = if (ok) {
-                        "XEM berhasil dikirim! Hash: $hash…"
+                        "XEM terkirim & langsung tercatat di Aktivitas On-Chain! Hash: $shortHash…"
                     } else {
                         "Node menolak: ${res.message ?: "Kode ${res.code}"}"
                     }
+                    if (ok) {
+                        uiState.value.activeWallet?.address?.let { schedulePendingConfirmationSync(it) }
+                    }
                     _messages.emit(msg)
-                    onResult(ok, msg)
+                    onResult(ok, msg, fullHash)
                 },
                 onFailure = { err ->
                     val msg = err.message ?: "Gagal mengirim XEM"
                     _messages.emit(msg)
-                    onResult(false, msg)
+                    onResult(false, msg, "")
                 },
             )
         }
@@ -961,13 +981,13 @@ class XemViewModel(
     fun discoverNodesFromNemScan() {
         if (syncStateFlow.value is SyncState.Scanning) return
         viewModelScope.launch {
-            syncStateFlow.value = SyncState.Scanning("Mengambil node otomatis dari ScanXemVault…")
+            syncStateFlow.value = SyncState.Scanning("Mengambil node otomatis dari nemscan.io…")
             runCatching {
                 val summary = repository.discoverNodesFromNemScan()
                 syncStateFlow.value = SyncState.Synced(summary.message)
                 _messages.emit(summary.message)
             }.onFailure { err ->
-                val msg = err.message ?: "Gagal mengambil node dari ScanXemVault"
+                val msg = err.message ?: "Gagal mengambil node dari nemscan.io"
                 syncStateFlow.value = SyncState.Error(msg)
                 _messages.emit(msg)
             }

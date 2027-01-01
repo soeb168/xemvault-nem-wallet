@@ -115,9 +115,9 @@ class ExchangeTradingClient {
 
     private val httpClient = OkHttpClient.Builder()
         .dns(ipv4PreferredDns)
-        .connectTimeout(6_000, TimeUnit.MILLISECONDS)
-        .readTimeout(9_000, TimeUnit.MILLISECONDS)
-        .writeTimeout(9_000, TimeUnit.MILLISECONDS)
+        .connectTimeout(4_500, TimeUnit.MILLISECONDS)
+        .readTimeout(6_500, TimeUnit.MILLISECONDS)
+        .writeTimeout(6_500, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()

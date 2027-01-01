@@ -21,11 +21,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CandlestickChart
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CandlestickChart
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
@@ -68,6 +70,7 @@ import com.example.core.i18n.LocalAppStrings
 import com.example.core.i18n.LocalizedStrings
 import com.example.core.i18n.WorldCatalog
 import com.example.ui.components.WalletLockGateScreen
+import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.NemHubScreen
 import com.example.ui.screens.NodesScreen
 import com.example.ui.screens.PayoutScreen
@@ -88,6 +91,7 @@ private enum class VaultDestination(
     TRADING(Icons.Rounded.CandlestickChart, Icons.Outlined.CandlestickChart, "nav_trading"),
     TRANSFER(Icons.Rounded.SwapHoriz, Icons.Outlined.SwapHoriz, "nav_transfer"),
     ECOSYSTEM(Icons.Rounded.Widgets, Icons.Outlined.Widgets, "nav_ecosystem"),
+    ABOUT(Icons.Rounded.Info, Icons.Outlined.Info, "nav_about"),
 }
 
 private fun VaultDestination.labelFor(s: AppStrings): String = when (this) {
@@ -96,6 +100,7 @@ private fun VaultDestination.labelFor(s: AppStrings): String = when (this) {
     VaultDestination.TRADING -> s.navTrading
     VaultDestination.TRANSFER -> s.navSend
     VaultDestination.ECOSYSTEM -> s.navFeatures
+    VaultDestination.ABOUT -> s.navAbout
 }
 
 private enum class VaultSubScreen { NONE, WALLETS, SETTINGS, SECURITY_AUDIT, PAYOUT }
@@ -119,6 +124,14 @@ fun XemVaultApp(
     var autoAuditRequestedAtMs by rememberSaveable { mutableLongStateOf(0L) }
     var pendingAutoAuditOnResume by rememberSaveable { mutableStateOf(false) }
     var initialAutoAuditShown by rememberSaveable { mutableStateOf(false) }
+    var explorerTargetTxHash by remember { mutableStateOf<String?>(null) }
+    var explorerOpenKey by remember { mutableLongStateOf(0L) }
+    val openTxInExplorer: (String) -> Unit = { txHash ->
+        explorerTargetTxHash = txHash
+        explorerOpenKey += 1L
+        subScreen = VaultSubScreen.NONE
+        currentTab = VaultDestination.ECOSYSTEM
+    }
 
     val langMeta = remember(uiState.preferences.languageCode) {
         WorldCatalog.findLanguage(uiState.preferences.languageCode)
@@ -514,6 +527,7 @@ fun XemVaultApp(
                                 onDeleteContact = viewModel::deleteContact,
                                 onLockNow = { isUnlocked = false },
                                 onCopyMessage = viewModel::emitMessage,
+                                onOpenTxInExplorer = openTxInExplorer,
                             )
 
                             VaultDestination.NODES -> NodesScreen(
@@ -533,7 +547,8 @@ fun XemVaultApp(
                                 onSelectExchange = tradingViewModel::selectExchange,
                                 onSelectSymbol = tradingViewModel::selectSymbol,
                                 onSelectTimeframe = tradingViewModel::selectTimeframe,
-                                onRefreshMarket = tradingViewModel::refreshMarket,
+                                onRefreshMarket = { silent -> tradingViewModel.refreshMarket(silent = silent) },
+                                onToggleAutoRefresh = tradingViewModel::toggleAutoRefresh,
                                 onRefreshAccount = tradingViewModel::refreshAccountIfConnected,
                                 onRefreshPublicIp = tradingViewModel::refreshPublicIp,
                                 onSaveApiCredentials = tradingViewModel::saveApiCredentials,
@@ -552,14 +567,37 @@ fun XemVaultApp(
                                 onFetchNetworkTime = viewModel::fetchNetworkTimeSeconds,
                                 onSaveContact = viewModel::saveContact,
                                 onDeleteContact = viewModel::deleteContact,
+                                onSaveQuickPassword = { password, onDone ->
+                                    viewModel.enablePasswordLock(password, biometricEnabled = true) { ok, msg ->
+                                        if (ok) isUnlocked = true
+                                        onDone(ok, msg)
+                                    }
+                                },
                                 onNavigateToNodes = { currentTab = VaultDestination.NODES },
+                                onNavigateToDashboardActivity = {
+                                    subScreen = VaultSubScreen.NONE
+                                    currentTab = VaultDestination.WALLET
+                                },
+                                onOpenTxInExplorer = openTxInExplorer,
                                 onNotify = viewModel::emitMessage,
                             )
 
                             VaultDestination.ECOSYSTEM -> NemHubScreen(
                                 uiState = uiState,
                                 ecoViewModel = ecoViewModel,
+                                openExplorerRequestKey = explorerOpenKey,
+                                explorerTargetTxHash = explorerTargetTxHash,
+                                onExplorerTxConsumed = { explorerTargetTxHash = null },
                                 onNavigateToPayout = { subScreen = VaultSubScreen.PAYOUT },
+                                onNotify = viewModel::emitMessage,
+                            )
+
+                            VaultDestination.ABOUT -> AboutScreen(
+                                uiState = uiState,
+                                onOpenSecurityAudit = {
+                                    auditIsAutoGate = false
+                                    subScreen = VaultSubScreen.SECURITY_AUDIT
+                                },
                                 onNotify = viewModel::emitMessage,
                             )
                         }

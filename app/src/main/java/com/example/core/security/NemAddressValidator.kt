@@ -115,31 +115,53 @@ object NemAddressValidator {
     }
 
     /**
-     * Validates that a URL strictly points to the trusted ScanXemVault GitHub Pages source
-     * over HTTPS with no credentials, custom port, or path traversal.
+     * Validates that a URL strictly points to the trusted NEMSCAN explorer source
+     * (https://nemscan.io/) over HTTPS with no credentials, custom port, or path traversal.
      */
-    fun validateScanXemVaultUrl(raw: String): Result<String> = runCatching {
+    fun validateNemScanUrl(raw: String): Result<String> = runCatching {
         val trimmed = raw.trim()
-        require(trimmed.isNotEmpty() && trimmed.length <= 512) { "URL ScanXemVault tidak valid" }
+        require(trimmed.isNotEmpty() && trimmed.length <= 512) { "URL nemscan.io tidak valid" }
         require(!trimmed.any { it.isWhitespace() || it.isISOControl() }) {
-            "URL ScanXemVault tidak boleh mengandung spasi atau karakter kontrol"
+            "URL nemscan.io tidak boleh mengandung spasi atau karakter kontrol"
         }
         val uri = URI(trimmed)
         require(uri.scheme?.equals("https", ignoreCase = true) == true) {
-            "Sumber ScanXemVault wajib menggunakan HTTPS"
+            "Sumber nemscan.io wajib menggunakan HTTPS"
         }
-        require(uri.rawUserInfo == null) { "URL ScanXemVault tidak boleh mengandung kredensial" }
-        require(uri.port == -1 || uri.port == 443) { "Port ScanXemVault wajib 443 (HTTPS)" }
+        require(uri.rawUserInfo == null) { "URL nemscan.io tidak boleh mengandung kredensial" }
+        require(uri.port == -1 || uri.port == 443) { "Port nemscan.io wajib 443 (HTTPS)" }
         val host = uri.host?.lowercase(Locale.US).orEmpty()
-        require(host == "soeb168.github.io") { "Host bukan sumber resmi soeb168.github.io" }
-        val rawPath = uri.rawPath.orEmpty()
-        require(
-            !rawPath.contains("..") &&
-                (rawPath.equals("/ScanXemVault", ignoreCase = true) ||
-                    rawPath.startsWith("/ScanXemVault/", ignoreCase = true))
-        ) {
-            "Path sumber wajib berada di bawah /ScanXemVault/"
+        require(host == "nemscan.io" || host == "www.nemscan.io") {
+            "Host bukan sumber resmi nemscan.io"
         }
+        val rawPath = uri.rawPath.orEmpty()
+        require(!rawPath.contains("..")) {
+            "Path sumber nemscan.io tidak valid"
+        }
+        trimmed
+    }
+
+    /**
+     * Validates external resource/community URLs opened in the system browser.
+     * Enforces HTTPS, standard port 443, no embedded credentials, no path traversal,
+     * and an exact host allowlist.
+     */
+    fun validateTrustedExternalUrl(raw: String, allowedHosts: Set<String>): Result<String> = runCatching {
+        val trimmed = raw.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= 512) { "URL tidak valid" }
+        require(!trimmed.any { it.isWhitespace() || it.isISOControl() }) {
+            "URL tidak boleh mengandung spasi atau karakter kontrol"
+        }
+        val uri = URI(trimmed)
+        require(uri.scheme?.equals("https", ignoreCase = true) == true) {
+            "Tautan eksternal wajib menggunakan HTTPS"
+        }
+        require(uri.rawUserInfo == null) { "URL tidak boleh mengandung kredensial" }
+        require(uri.port == -1 || uri.port == 443) { "Port tautan wajib 443 (HTTPS)" }
+        val host = uri.host?.lowercase(Locale.US).orEmpty()
+        val normalizedAllow = allowedHosts.map { it.lowercase(Locale.US) }.toSet()
+        require(host in normalizedAllow) { "Domain tautan tidak berada dalam daftar resmi" }
+        require(!uri.rawPath.orEmpty().contains("..")) { "Path URL tidak valid" }
         trimmed
     }
 

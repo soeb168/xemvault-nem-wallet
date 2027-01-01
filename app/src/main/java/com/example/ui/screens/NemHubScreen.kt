@@ -99,12 +99,21 @@ private enum class NemModule(val label: String, val icon: ImageVector, val tag: 
 fun NemHubScreen(
     uiState: XemUiState,
     ecoViewModel: NemEcosystemViewModel,
+    openExplorerRequestKey: Long = 0L,
+    explorerTargetTxHash: String? = null,
+    onExplorerTxConsumed: () -> Unit = {},
     onNavigateToPayout: () -> Unit,
     onNotify: (String) -> Unit,
 ) {
     val ecoState by ecoViewModel.state.collectAsStateWithLifecycle()
     var selectedModule by remember { mutableStateOf(NemModule.NAMESPACE) }
     val activeAddr = uiState.activeWallet?.address.orEmpty()
+
+    LaunchedEffect(openExplorerRequestKey, explorerTargetTxHash) {
+        if (!explorerTargetTxHash.isNullOrBlank() || openExplorerRequestKey > 0L) {
+            selectedModule = NemModule.EXPLORER
+        }
+    }
 
     LaunchedEffect(activeAddr) {
         if (activeAddr.isNotBlank()) {
@@ -224,6 +233,11 @@ fun NemHubScreen(
                         ecoState = ecoState,
                         activeNodeLabel = uiState.activeNode?.name ?: uiState.preferences.activeNodeUrl,
                         networkCode = uiState.preferences.selectedNetwork,
+                        walletTransactions = uiState.transactions,
+                        targetTxHash = explorerTargetTxHash,
+                        onTargetTxConsumed = onExplorerTxConsumed,
+                        isNodeOnline = uiState.activeNode?.online == true,
+                        activeNodeLatencyMs = uiState.activeNode?.latencyMs ?: 0L,
                         onRefreshLiveFeed = { silent ->
                             ecoViewModel.refreshLiveNetworkFeed(
                                 silent = silent,
@@ -234,7 +248,7 @@ fun NemHubScreen(
                         onToggleBlock = ecoViewModel::toggleExpandedBlock,
                         onLookupAddress = ecoViewModel::exploreAddress,
                         onLookupBlock = ecoViewModel::exploreBlock,
-                        onLookupTx = ecoViewModel::exploreTransaction,
+                        onLookupTx = { hash -> ecoViewModel.exploreTransaction(hash, activeAddr) },
                         onNotify = onNotify,
                     )
                 }

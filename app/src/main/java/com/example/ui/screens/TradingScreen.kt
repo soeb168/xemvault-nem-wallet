@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Key
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -55,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +83,7 @@ import com.example.ui.components.ExchangeThemeSpec
 import com.example.ui.components.ExchangeTickerHeader
 import com.example.ui.components.GateIoVerticalOrderBook
 import com.example.ui.components.InfoTag
+import com.example.ui.components.OnlineStatusBadge
 import com.example.ui.components.PercentFillRow
 import com.example.ui.components.PoloniexHorizontalOrderBook
 import com.example.ui.components.RecentTradesPanel
@@ -97,6 +101,9 @@ import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorDark
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,7 +113,8 @@ fun TradingScreen(
     onSelectExchange: (ExchangeId) -> Unit,
     onSelectSymbol: (String) -> Unit,
     onSelectTimeframe: (String) -> Unit = {},
-    onRefreshMarket: () -> Unit,
+    onRefreshMarket: (silent: Boolean) -> Unit,
+    onToggleAutoRefresh: (Boolean) -> Unit = {},
     onRefreshAccount: () -> Unit,
     onRefreshPublicIp: () -> Unit,
     onSaveApiCredentials: (ExchangeId, String, String, (Boolean, String) -> Unit) -> Unit,
@@ -118,6 +126,7 @@ fun TradingScreen(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val exTheme = remember(uiState.selectedExchange) { exchangeThemeFor(uiState.selectedExchange) }
+    val clockFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
     var showApiSheet by remember { mutableStateOf(false) }
     var orderSide by remember { mutableStateOf("BUY") }
@@ -126,6 +135,14 @@ fun TradingScreen(
     var qtyInput by remember { mutableStateOf("") }
     var showConfirmOrder by remember { mutableStateOf(false) }
     var bottomTabIndex by remember { mutableIntStateOf(0) } // 0=Open Orders, 1=Balances, 2=Recent Trades
+
+    // Live web-exchange-style polling while Trading screen is visible
+    LaunchedEffect(uiState.autoRefreshEnabled, uiState.selectedExchange, uiState.selectedSymbol) {
+        while (uiState.autoRefreshEnabled) {
+            delay(10_000L)
+            onRefreshMarket(true)
+        }
+    }
 
     val quickPairs = remember { listOf("XEM_USDT", "BTC_USDT", "ETH_USDT", "XEM_BTC") }
     val baseAsset = uiState.selectedSymbol.substringBefore("_")
@@ -186,53 +203,114 @@ fun TradingScreen(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Exchange-branded header
+            // Exchange-branded header with live online badge
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${exTheme.badgeTitle} Spot",
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                            color = exTheme.textPrimary,
-                        )
-                        Text(
-                            text = "${exTheme.badgeSubtitle} • Antarmuka asli bursa • HTTPS",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = exTheme.textMuted,
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "${exTheme.badgeTitle} Spot",
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                color = exTheme.textPrimary,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                OnlineStatusBadge(
+                                    online = uiState.isMarketOnline,
+                                    isScanning = uiState.isLoadingMarket,
+                                    latencyMs = uiState.marketLatencyMs,
+                                )
+                                if (uiState.lastUpdatedAtMs > 0L) {
+                                    Text(
+                                        text = "Sync ${clockFmt.format(Date(uiState.lastUpdatedAtMs))}",
+                                        style = MonoDataText.copy(fontSize = 10.sp),
+                                        color = exTheme.textMuted,
+                                    )
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(
+                                selected = uiState.autoRefreshEnabled,
+                                onClick = { onToggleAutoRefresh(!uiState.autoRefreshEnabled) },
+                                label = { Text(if (uiState.autoRefreshEnabled) "LIVE" else "PAUSA", fontSize = 11.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.Autorenew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("trading_auto_refresh_chip"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = exTheme.buySoft,
+                                    selectedLabelColor = exTheme.buyColor,
+                                    selectedLeadingIconColor = exTheme.buyColor,
+                                ),
+                            )
+                            IconButton(
+                                onClick = { showApiSheet = true },
+                                modifier = Modifier.testTag("trading_api_settings_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Key,
+                                    contentDescription = "Atur API Key Exchange",
+                                    tint = if (uiState.isCurrentExchangeConnected) exTheme.buyColor else NemGold,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onRefreshMarket(false)
+                                    onRefreshAccount()
+                                },
+                                enabled = !uiState.isLoadingMarket,
+                                modifier = Modifier.testTag("trading_refresh_btn"),
+                            ) {
+                                if (uiState.isLoadingMarket) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = exTheme.accentColor,
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Muat ulang pasar", tint = exTheme.accentColor)
+                                }
+                            }
+                        }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { showApiSheet = true },
-                            modifier = Modifier.testTag("trading_api_settings_btn"),
+
+                    // Calm HTTPS & non-custodial security reassurance strip
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = exTheme.surfaceColor,
+                        border = BorderStroke(1.dp, exTheme.accentColor.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Key,
-                                contentDescription = "Atur API Key Exchange",
-                                tint = if (uiState.isCurrentExchangeConnected) exTheme.buyColor else NemGold,
+                                Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = exTheme.buyColor,
+                                modifier = Modifier.size(15.dp),
                             )
-                        }
-                        IconButton(
-                            onClick = {
-                                onRefreshMarket()
-                                onRefreshAccount()
-                            },
-                            enabled = !uiState.isLoadingMarket,
-                            modifier = Modifier.testTag("trading_refresh_btn"),
-                        ) {
-                            if (uiState.isLoadingMarket) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = exTheme.accentColor,
-                                )
-                            } else {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Muat ulang pasar", tint = exTheme.accentColor)
-                            }
+                            Text(
+                                text = "Data real-time HTTPS • API Key terenkripsi lokal (AES-256-GCM) • Mode baca pasar aman tanpa login",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = exTheme.textMuted,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
@@ -331,15 +409,46 @@ fun TradingScreen(
                 )
             }
 
-            // Live Candlestick + Volume Chart
+            // Live Candlestick + Volume Chart (side-by-side with Order Book on wide web-style screens)
             item {
-                ExchangeCandlestickCard(
-                    theme = exTheme,
-                    candles = uiState.candles,
-                    selectedTimeframe = uiState.selectedTimeframe,
-                    isLoading = uiState.isLoadingCandles,
-                    onSelectTimeframe = onSelectTimeframe,
-                )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val isWideTerminal = maxWidth >= 580.dp
+                    if (isWideTerminal) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Box(modifier = Modifier.weight(0.62f)) {
+                                ExchangeCandlestickCard(
+                                    theme = exTheme,
+                                    candles = uiState.candles,
+                                    selectedTimeframe = uiState.selectedTimeframe,
+                                    isLoading = uiState.isLoadingCandles,
+                                    onSelectTimeframe = onSelectTimeframe,
+                                )
+                            }
+                            GateIoVerticalOrderBook(
+                                theme = exTheme,
+                                book = uiState.orderBook,
+                                lastPrice = uiState.ticker?.lastPrice,
+                                onSelectPrice = {
+                                    priceInput = it
+                                    orderType = "LIMIT"
+                                },
+                                modifier = Modifier.weight(0.38f),
+                            )
+                        }
+                    } else {
+                        ExchangeCandlestickCard(
+                            theme = exTheme,
+                            candles = uiState.candles,
+                            selectedTimeframe = uiState.selectedTimeframe,
+                            isLoading = uiState.isLoadingCandles,
+                            onSelectTimeframe = onSelectTimeframe,
+                        )
+                    }
+                }
             }
 
             // Error / IP Whitelist Alert

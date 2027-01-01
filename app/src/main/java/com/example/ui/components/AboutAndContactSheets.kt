@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.network.ContactSheetClient
 import com.example.core.network.ContactSubmitResult
 import com.example.ui.theme.NemCyan
 import com.example.ui.theme.NemCyanDark
@@ -337,9 +338,12 @@ fun ContactUsSheetContent(
                                     copyToClipboard(context, "Pesan Hubungi Kami", messageInput.trim())
                                     statusIsError = false
                                     statusMessage = "Pesan disalin ke clipboard."
-                                    if (out.url.startsWith("https://", ignoreCase = true)) {
+                                    ContactSheetClient.validateHttpsUrl(out.url).onSuccess { safeUrl ->
                                         runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(out.url)))
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                                                addCategory(Intent.CATEGORY_BROWSABLE)
+                                            }
+                                            context.startActivity(intent)
                                         }.onFailure {
                                             onNotify("Pesan disalin ke clipboard.")
                                         }

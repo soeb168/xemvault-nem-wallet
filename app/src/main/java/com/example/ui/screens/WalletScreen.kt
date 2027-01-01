@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,10 +90,12 @@ import com.example.ui.components.ContactsSheetContent
 import com.example.ui.components.CopyAddressChip
 import com.example.ui.components.InfoTag
 import com.example.ui.components.LatencyPill
+import com.example.ui.components.OnlineStatusBadge
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SecurityBadge
 import com.example.ui.components.StatusPulseDot
 import com.example.ui.components.TransactionDetailSheetContent
+import com.example.ui.components.TxStatusBadge
 import com.example.ui.components.VaultCard
 import com.example.ui.components.XemPriceBannerCard
 import com.example.ui.components.copyToClipboard
@@ -140,6 +143,7 @@ fun WalletScreen(
     onOpenWalletsMenu: () -> Unit,
     onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onDeleteContact: (Long) -> Unit,
+    onOpenTxInExplorer: (String) -> Unit = {},
     onLockNow: () -> Unit,
     onCopyMessage: (String) -> Unit,
 ) {
@@ -171,6 +175,8 @@ fun WalletScreen(
                 WalletTopHeader(
                     network = uiState.preferences.selectedNetwork,
                     isScanning = isScanning,
+                    online = uiState.activeNode?.online == true,
+                    latencyMs = uiState.activeNode?.latencyMs ?: 0L,
                     walletCount = uiState.wallets.size,
                     lockEnabled = uiState.preferences.walletLockEnabled,
                     onOpenSwitcher = onOpenWalletsMenu,
@@ -187,6 +193,8 @@ fun WalletScreen(
                     nodeName = uiState.activeNode?.name ?: "Mencari node…",
                     latencyMs = uiState.activeNode?.latencyMs ?: 0L,
                     online = uiState.activeNode?.online == true,
+                    onlineCount = uiState.onlineNetworkNodesCount,
+                    totalCount = uiState.networkNodes.size,
                     isTls = uiState.activeNode?.isTls ?: true,
                     autoEnabled = uiState.preferences.autoNodeEnabled,
                     isScanning = isScanning,
@@ -285,6 +293,7 @@ fun WalletScreen(
                     TransactionRowCard(
                         tx = tx,
                         onOpenDetail = { selectedTxForDetail = tx },
+                        onOpenExplorer = { onOpenTxInExplorer(tx.txHash) },
                     )
                 }
             }
@@ -306,6 +315,10 @@ fun WalletScreen(
                     selectedTxForDetail = null
                     prefillContactAddr = addr
                     showContactsSheet = true
+                },
+                onOpenInExplorer = { hash ->
+                    selectedTxForDetail = null
+                    onOpenTxInExplorer(hash)
                 },
                 onNotify = onCopyMessage,
                 onClose = { selectedTxForDetail = null },
@@ -418,6 +431,8 @@ fun WalletScreen(
 private fun WalletTopHeader(
     network: String,
     isScanning: Boolean,
+    online: Boolean,
+    latencyMs: Long,
     walletCount: Int,
     lockEnabled: Boolean,
     onOpenSwitcher: () -> Unit,
@@ -432,7 +447,7 @@ private fun WalletTopHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -442,16 +457,19 @@ private fun WalletTopHeader(
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
-                InfoTag(
-                    text = network,
-                    containerColor = if (network == "MAINNET") NemTealDark else NemGoldDark,
-                    contentColor = if (network == "MAINNET") NemTeal else NemGold,
+                OnlineStatusBadge(
+                    online = online,
+                    isScanning = isScanning,
+                    latencyMs = 0L,
+                    modifier = Modifier.testTag("header_online_status_badge"),
                 )
             }
             Text(
-                text = "NEM / XEM • Quantum Shield",
-                style = MaterialTheme.typography.bodySmall,
+                text = "$network • Kunci aman terenkripsi di HP",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -538,6 +556,8 @@ private fun ActiveNodeStrip(
     nodeName: String,
     latencyMs: Long,
     online: Boolean,
+    onlineCount: Int,
+    totalCount: Int,
     isTls: Boolean,
     autoEnabled: Boolean,
     isScanning: Boolean,
@@ -546,15 +566,15 @@ private fun ActiveNodeStrip(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
+            .defaultMinSize(minHeight = 60.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag("active_node_strip"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (online) NemTealDark.copy(alpha = 0.45f) else StatusErrorDark.copy(alpha = 0.45f),
         border = BorderStroke(
-            1.dp,
-            if (online) NemTeal.copy(alpha = 0.38f) else MaterialTheme.colorScheme.outline,
+            1.5.dp,
+            if (online) NemTeal.copy(alpha = 0.65f) else StatusError.copy(alpha = 0.55f),
         ),
     ) {
         Row(
@@ -562,25 +582,34 @@ private fun ActiveNodeStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            StatusPulseDot(online = online, isScanning = isScanning, sizeDp = 9)
-            Column(modifier = Modifier.weight(1f)) {
+            StatusPulseDot(online = online, isScanning = isScanning, sizeDp = 11)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = nodeName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = when {
+                            isScanning -> "Menghubungkan node…"
+                            online -> "ONLINE • $nodeName"
+                            else -> "OFFLINE • Ketuk untuk sambungkan"
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (online) NemTeal else if (isScanning) NemCyan else StatusError,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (autoEnabled) {
                         InfoTag(text = "AUTO", containerColor = NemCyanDark, contentColor = NemCyan)
                     }
                 }
                 Text(
-                    text = if (isScanning) "Memindai node tercepat…" else "Ketuk untuk kelola & pilih node",
+                    text = when {
+                        isScanning -> "Memilih node tercepat & terenkripsi…"
+                        online -> "$onlineCount/$totalCount node siap • Dana aman terenkripsi lokal"
+                        else -> "Tidak perlu panik — kunci aman di HP, ketuk cek node"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1053,76 +1082,152 @@ private fun AccountMetricsRow(
 private fun TransactionRowCard(
     tx: TransactionEntity,
     onOpenDetail: () -> Unit,
+    onOpenExplorer: () -> Unit,
 ) {
     val isIncoming = tx.direction == "IN"
-    val accent = if (isIncoming) NemTeal else StatusError
-    val accentBg = if (isIncoming) NemTealDark else StatusErrorDark
+    val isPending = tx.txStatus.equals("PENDING", true) || tx.txStatus.equals("BROADCASTING", true)
+    val isFailed = tx.txStatus.equals("FAILED", true)
+    val accent = when {
+        isFailed -> StatusError
+        isPending -> NemGold
+        isIncoming -> NemTeal
+        else -> StatusError
+    }
+    val accentBg = when {
+        isFailed -> StatusErrorDark
+        isPending -> NemGoldDark
+        isIncoming -> NemTealDark
+        else -> StatusErrorDark
+    }
     val displayParty = if (isIncoming) {
         tx.senderAddress.ifBlank { tx.counterparty }
     } else {
         tx.recipientAddress.ifBlank { tx.counterparty }
     }
     VaultCard(
+        borderColor = when {
+            isPending -> NemGold.copy(alpha = 0.55f)
+            isFailed -> StatusError.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.outline
+        },
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onOpenDetail)
             .testTag("tx_activity_row"),
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = accentBg,
-                modifier = Modifier.size(40.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isIncoming) {
-                            Icons.AutoMirrored.Rounded.CallReceived
-                        } else {
-                            Icons.AutoMirrored.Rounded.CallMade
-                        },
-                        contentDescription = if (isIncoming) "Masuk" else "Keluar",
-                        tint = accent,
-                        modifier = Modifier.size(20.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = accentBg,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isIncoming) {
+                                Icons.AutoMirrored.Rounded.CallReceived
+                            } else {
+                                Icons.AutoMirrored.Rounded.CallMade
+                            },
+                            contentDescription = if (isIncoming) "Masuk" else "Keluar",
+                            tint = accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = if (isIncoming) "Diterima" else if (tx.direction == "SELF") "Transfer Diri" else "Terkirim",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        TxStatusBadge(txStatus = tx.txStatus)
+                    }
+                    Text(
+                        text = "${if (isIncoming) "Dari" else "Ke"}: ${NemAddressValidator.shortenAddress(displayParty)} • ${if (tx.blockHeight > 0L) "Blok #${tx.blockHeight}" else "Belum masuk blok"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "TXID: ${tx.txHash.take(16)}… • ${NemAddressValidator.formatNemTimestamp(tx.nemTimestamp)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${if (isIncoming) "+" else "-"}${NemAddressValidator.formatMicroXem(tx.amountMicro, maxDecimals = 2)}",
+                        style = MonoDataText.copy(fontWeight = FontWeight.Bold),
+                        color = accent,
+                    )
+                    Text(
+                        text = "XEM",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = if (isIncoming) "Diterima • Lihat Detail" else "Terkirim • Lihat Detail",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = "${if (isIncoming) "Dari" else "Ke"}: ${NemAddressValidator.shortenAddress(displayParty)} • Blok #${tx.blockHeight}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = when {
+                        isPending -> "Sedang dikonfirmasi jaringan NEM (~1 mnt)"
+                        isFailed -> "Ketuk untuk lihat alasan & coba lagi"
+                        else -> "Tercatat permanen di blockchain"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isPending) NemGold else if (isFailed) StatusError else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "TXID: ${tx.txHash.take(16)}… • ${NemAddressValidator.formatNemTimestamp(tx.nemTimestamp)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "${if (isIncoming) "+" else "-"}${NemAddressValidator.formatMicroXem(tx.amountMicro, maxDecimals = 2)}",
-                    style = MonoDataText.copy(fontWeight = FontWeight.Bold),
-                    color = accent,
-                )
-                Text(
-                    text = "XEM",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenExplorer)
+                        .testTag("open_tx_in_explorer_btn"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = NemCyanDark.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, NemCyan.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TravelExplore,
+                            contentDescription = "Cek transaksi di menu Explorer",
+                            tint = NemCyan,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Explorer",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = NemCyan,
+                        )
+                    }
+                }
             }
         }
     }

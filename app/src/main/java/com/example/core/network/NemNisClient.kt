@@ -86,9 +86,9 @@ class NemNisClient {
         .build()
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(4_500, TimeUnit.MILLISECONDS)
-        .readTimeout(6_000, TimeUnit.MILLISECONDS)
-        .writeTimeout(6_000, TimeUnit.MILLISECONDS)
+        .connectTimeout(3_500, TimeUnit.MILLISECONDS)
+        .readTimeout(5_000, TimeUnit.MILLISECONDS)
+        .writeTimeout(5_000, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .addInterceptor { chain ->
@@ -102,8 +102,8 @@ class NemNisClient {
         .build()
 
     private val probeClient: OkHttpClient = httpClient.newBuilder()
-        .connectTimeout(5_000, TimeUnit.MILLISECONDS)
-        .readTimeout(5_500, TimeUnit.MILLISECONDS)
+        .connectTimeout(3_000, TimeUnit.MILLISECONDS)
+        .readTimeout(3_500, TimeUnit.MILLISECONDS)
         .build()
 
     private val noRedirectClient: OkHttpClient = httpClient.newBuilder()

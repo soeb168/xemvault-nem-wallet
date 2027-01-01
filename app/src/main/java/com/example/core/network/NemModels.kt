@@ -82,6 +82,7 @@ data class NisTransactionMeta(
     val id: Long = 0L,
     val height: Long = 0L,
     val hash: NisHash? = null,
+    val data: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

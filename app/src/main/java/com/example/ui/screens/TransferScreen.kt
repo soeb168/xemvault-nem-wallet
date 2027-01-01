@@ -23,14 +23,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,10 +75,13 @@ import com.example.ui.XemUiState
 import com.example.ui.components.ContactsSheetContent
 import com.example.ui.components.LatencyPill
 import com.example.ui.components.OfflineSigningCard
+import com.example.ui.components.OnlineStatusBadge
 import com.example.ui.components.RecipientQrScannerSheetContent
 import com.example.ui.components.RecipientScanMode
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SecurityBadge
+import com.example.ui.components.SendAuthVerificationPanel
+import com.example.ui.components.TxStatusBadge
 import com.example.ui.components.VaultCard
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -83,14 +89,20 @@ import com.example.ui.theme.MonoDataText
 import com.example.ui.theme.NemCyan
 import com.example.ui.theme.NemGold
 import com.example.ui.theme.NemTeal
+import com.example.ui.theme.NemTealDark
 import com.example.ui.theme.StatusError
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransferScreen(
     uiState: XemUiState,
     initialTab: Int,
-    onSendXem: (recipient: String, amountMicro: Long, message: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onSendXem: (recipient: String, amountMicro: Long, message: String, onDone: (Boolean, String, String) -> Unit) -> Unit,
+    onSaveQuickPassword: (password: String, onDone: (Boolean, String) -> Unit) -> Unit = { _, cb ->
+        cb(false, "Pengaturan password belum tersedia.")
+    },
     onSignOffline: (
         recipient: String,
         amountMicro: Long,
@@ -104,6 +116,8 @@ fun TransferScreen(
     onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onDeleteContact: (Long) -> Unit,
     onNavigateToNodes: () -> Unit,
+    onNavigateToDashboardActivity: () -> Unit = {},
+    onOpenTxInExplorer: (String) -> Unit = {},
     onNotify: (String) -> Unit,
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
@@ -135,41 +149,48 @@ fun TransferScreen(
 
             item {
                 val node = uiState.activeNode
+                val isOnline = node?.online == true
                 VaultCard(
-                    borderColor = if (node?.isTls == true) NemTeal.copy(alpha = 0.35f) else NemGold.copy(alpha = 0.45f),
+                    borderColor = when {
+                        !isOnline -> StatusError.copy(alpha = 0.55f)
+                        node.isTls -> NemTeal.copy(alpha = 0.55f)
+                        else -> NemGold.copy(alpha = 0.55f)
+                    },
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
                         .clickable(onClick = onNavigateToNodes),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = if (node?.isTls == true) NemTeal else NemGold,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Node Transaksi: ${node?.name ?: "Belum dipilih"}",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            OnlineStatusBadge(
+                                online = isOnline,
+                                latencyMs = node?.latencyMs ?: 0L,
+                            )
+                            SecurityBadge(isTls = node?.isTls ?: false)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = if (isOnline && node?.isTls == true) NemTeal else NemGold,
+                                modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = if (node?.isTls == true) {
-                                    "Koneksi TLS/HTTPS terenkripsi untuk siaran aman"
-                                } else {
-                                    "Peringatan: Node memakai HTTP non-TLS. Ketuk untuk ganti ke HTTPS."
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (node?.isTls == true) MaterialTheme.colorScheme.onSurfaceVariant else NemGold,
+                                text = "Node: ${node?.name ?: "Belum dipilih"} • ${if (isOnline && node?.isTls == true) "Aman TLS/HTTPS" else if (isOnline) "HTTP (disarankan ganti HTTPS)" else "Sedang offline, ketuk untuk ganti node"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isOnline && node?.isTls == true) MaterialTheme.colorScheme.onSurfaceVariant else NemGold,
                             )
                         }
-                        SecurityBadge(isTls = node?.isTls ?: false)
-                        LatencyPill(latencyMs = node?.latencyMs ?: 0L, online = node?.online == true)
                     }
                 }
             }
@@ -181,9 +202,12 @@ fun TransferScreen(
                         onSaveContact = onSaveContact,
                         onDeleteContact = onDeleteContact,
                         onSendXem = onSendXem,
+                        onSaveQuickPassword = onSaveQuickPassword,
                         onSignOffline = onSignOffline,
                         onBroadcastSignedTx = onBroadcastSignedTx,
                         onFetchNetworkTime = onFetchNetworkTime,
+                        onNavigateToDashboardActivity = onNavigateToDashboardActivity,
+                        onOpenTxInExplorer = onOpenTxInExplorer,
                         onNotify = onNotify,
                     )
                 }
@@ -244,7 +268,8 @@ private fun SendAndAnnounceSection(
     uiState: XemUiState,
     onSaveContact: (id: Long, name: String, address: String, note: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onDeleteContact: (Long) -> Unit,
-    onSendXem: (recipient: String, amountMicro: Long, message: String, onDone: (Boolean, String) -> Unit) -> Unit,
+    onSendXem: (recipient: String, amountMicro: Long, message: String, onDone: (Boolean, String, String) -> Unit) -> Unit,
+    onSaveQuickPassword: (password: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onSignOffline: (
         recipient: String,
         amountMicro: Long,
@@ -255,6 +280,8 @@ private fun SendAndAnnounceSection(
     ) -> Unit,
     onBroadcastSignedTx: (dataHex: String, signatureHex: String, onDone: (Boolean, String) -> Unit) -> Unit,
     onFetchNetworkTime: (onDone: (Long?) -> Unit) -> Unit,
+    onNavigateToDashboardActivity: () -> Unit,
+    onOpenTxInExplorer: (String) -> Unit,
     onNotify: (String) -> Unit,
 ) {
     val prefs = uiState.preferences
@@ -263,6 +290,9 @@ private fun SendAndAnnounceSection(
     var amountStr by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var showConfirmSheet by remember { mutableStateOf(false) }
+    var lastSentHash by remember { mutableStateOf("") }
+    var lastSentMessage by remember { mutableStateOf("") }
+    var lastSentSuccess by remember { mutableStateOf(false) }
     var showContactsSheet by remember { mutableStateOf(false) }
     var contactsStartAddMode by remember { mutableStateOf(false) }
     var contactsPrefillAddr by remember { mutableStateOf("") }
@@ -295,6 +325,76 @@ private fun SendAndAnnounceSection(
         hasEnoughBalance
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (lastSentMessage.isNotBlank()) {
+            VaultCard(
+                borderColor = if (lastSentSuccess) NemTeal.copy(alpha = 0.65f) else StatusError.copy(alpha = 0.65f),
+                containerColor = if (lastSentSuccess) NemTealDark.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = if (lastSentSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = if (lastSentSuccess) NemTeal else StatusError,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (lastSentSuccess) "Transaksi Tercatat di Aktivitas On-Chain" else "Pengiriman Belum Berhasil",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = lastSentMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (lastSentSuccess) {
+                            TxStatusBadge(txStatus = "PENDING")
+                        }
+                    }
+                    if (lastSentSuccess) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onNavigateToDashboardActivity,
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("post_send_view_activity_btn"),
+                                border = BorderStroke(1.dp, NemTeal.copy(alpha = 0.6f)),
+                            ) {
+                                Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp), tint = NemTeal)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Aktivitas", color = NemTeal)
+                            }
+                            if (lastSentHash.isNotBlank()) {
+                                Button(
+                                    onClick = { onOpenTxInExplorer(lastSentHash) },
+                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("post_send_open_explorer_btn"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = NemTeal,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                ) {
+                                    Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Explorer")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         VaultCard {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -609,13 +709,14 @@ private fun SendAndAnnounceSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "Konfirmasi Kirim XEM",
-                    style = MaterialTheme.typography.headlineMedium,
+                    text = "Konfirmasi & Keamanan Kirim",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Surface(
@@ -648,40 +749,29 @@ private fun SendAndAnnounceSection(
                     }
                 }
                 Text(
-                    text = "Transaksi ditandatangani secara lokal dengan Android Keystore dan tidak dapat dibatalkan setelah diterima oleh jaringan NEM NIS1.",
+                    text = "Kunci pribadi Anda tetap terenkripsi di HP. Setelah diverifikasi, transaksi langsung tercatat di Aktivitas On-Chain & dapat dilacak di Explorer.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = StatusError,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TextButton(
-                        onClick = { showConfirmSheet = false },
-                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text("Batal")
-                    }
-                    Button(
-                        onClick = {
-                            showConfirmSheet = false
-                            onSendXem(normalizedRecipient, amountMicro, message) { ok, _ ->
-                                if (ok) {
-                                    recipient = ""
-                                    amountStr = ""
-                                    message = ""
-                                }
+                SendAuthVerificationPanel(
+                    prefs = prefs,
+                    isBusy = uiState.isBroadcasting,
+                    onVerified = {
+                        showConfirmSheet = false
+                        onSendXem(normalizedRecipient, amountMicro, message) { ok, msg, txHash ->
+                            lastSentSuccess = ok
+                            lastSentMessage = msg
+                            lastSentHash = txHash
+                            if (ok) {
+                                recipient = ""
+                                amountStr = ""
+                                message = ""
                             }
-                        },
-                        modifier = Modifier.weight(1.5f).defaultMinSize(minHeight = 48.dp).testTag("confirm_send_tx_btn"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    ) {
-                        Text("Kirim Sekarang")
-                    }
-                }
+                        }
+                    },
+                    onCancel = { showConfirmSheet = false },
+                    onSaveQuickPassword = onSaveQuickPassword,
+                )
             }
         }
     }

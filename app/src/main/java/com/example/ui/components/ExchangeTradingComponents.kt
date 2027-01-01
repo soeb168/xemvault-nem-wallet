@@ -217,7 +217,8 @@ fun ExchangeCandlestickCard(
     val timeframes = remember { listOf("15M", "1H", "4H", "1D") }
     val minLow = remember(candles) { candles.minOfOrNull { it.low } ?: 0.0 }
     val maxHigh = remember(candles) { candles.maxOfOrNull { it.high } ?: 0.0 }
-    val lastClose = candles.lastOrNull()?.close
+    val lastCandle = candles.lastOrNull()
+    val lastClose = lastCandle?.close
 
     Surface(
         modifier = Modifier
@@ -267,10 +268,25 @@ fun ExchangeCandlestickCard(
                     )
                 } else if (lastClose != null) {
                     Text(
-                        text = "Last ${formatPriceShort(lastClose)}",
+                        text = "MA7 • ${formatPriceShort(lastClose)}",
                         style = MonoDataText.copy(fontSize = 11.sp),
-                        color = theme.textMuted,
+                        color = Color(0xFFF5B700),
                     )
+                }
+            }
+
+            if (lastCandle != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val isBull = lastCandle.close >= lastCandle.open
+                    val ohlcColor = if (isBull) theme.buyColor else theme.sellColor
+                    Text("O ${formatPriceShort(lastCandle.open)}", style = MonoDataText.copy(fontSize = 10.sp), color = theme.textMuted)
+                    Text("H ${formatPriceShort(lastCandle.high)}", style = MonoDataText.copy(fontSize = 10.sp), color = theme.buyColor)
+                    Text("L ${formatPriceShort(lastCandle.low)}", style = MonoDataText.copy(fontSize = 10.sp), color = theme.sellColor)
+                    Text("C ${formatPriceShort(lastCandle.close)}", style = MonoDataText.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = ohlcColor)
                 }
             }
 
@@ -352,6 +368,27 @@ fun ExchangeCandlestickCard(
                             )
                         }
 
+                        // MA7 moving average overlay line (web exchange style)
+                        val maColor = Color(0xFFF5B700)
+                        var prevMaPoint: Offset? = null
+                        visible.forEachIndexed { idx, _ ->
+                            val startIdx = (idx - 6).coerceAtLeast(0)
+                            val avg = visible.subList(startIdx, idx + 1).map { it.close }.average()
+                            val cx = idx * slotW + slotW / 2f
+                            val yMa = chartHeight - ((avg - lo) / priceRange).toFloat() * chartHeight
+                            val currPoint = Offset(cx, yMa)
+                            prevMaPoint?.let { prev ->
+                                drawLine(
+                                    color = maColor.copy(alpha = 0.85f),
+                                    start = prev,
+                                    end = currPoint,
+                                    strokeWidth = 2f,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                            prevMaPoint = currPoint
+                        }
+
                         // Dashed last close line
                         val latest = visible.last()
                         val yLast = chartHeight - ((latest.close - lo) / priceRange).toFloat() * chartHeight
@@ -408,6 +445,7 @@ fun PoloniexHorizontalOrderBook(
                 Text("Order Book (Depth)", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = theme.textPrimary)
                 Text("Ketuk harga → isi Limit", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = theme.textMuted)
             }
+            OrderBookDepthRatioBar(theme = theme, book = book)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -484,6 +522,7 @@ fun GateIoVerticalOrderBook(
             Text("Harga", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = theme.textMuted)
             Text("Jumlah", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = theme.textMuted)
         }
+        OrderBookDepthRatioBar(theme = theme, book = book)
         if (asks.isEmpty() && bids.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxWidth().height(200.dp),
@@ -685,6 +724,59 @@ private fun formatQtyShort(raw: String): String {
         n >= 10_000 -> String.format(Locale.US, "%.1fK", n / 1_000.0)
         n >= 100 -> String.format(Locale.US, "%.1f", n)
         else -> String.format(Locale.US, "%.3f", n)
+    }
+}
+
+@Composable
+fun OrderBookDepthRatioBar(
+    theme: ExchangeThemeSpec,
+    book: ExchangeOrderBook?,
+    modifier: Modifier = Modifier,
+) {
+    val bidVol = remember(book) {
+        book?.bids?.take(10)?.sumOf { it.quantity.toDoubleOrNull() ?: 0.0 } ?: 0.0
+    }
+    val askVol = remember(book) {
+        book?.asks?.take(10)?.sumOf { it.quantity.toDoubleOrNull() ?: 0.0 } ?: 0.0
+    }
+    val total = bidVol + askVol
+    val bidRatio = if (total > 0.0) (bidVol / total).toFloat().coerceIn(0.08f, 0.92f) else 0.5f
+    val bidPct = ((bidRatio * 100f).toInt())
+    val askPct = 100 - bidPct
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                text = "Beli $bidPct%",
+                style = MonoDataText.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                color = theme.buyColor,
+            )
+            Text(
+                text = "$askPct% Jual",
+                style = MonoDataText.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                color = theme.sellColor,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(99.dp)),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(bidRatio)
+                    .fillMaxSize()
+                    .background(theme.buyColor.copy(alpha = 0.85f)),
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f - bidRatio)
+                    .fillMaxSize()
+                    .background(theme.sellColor.copy(alpha = 0.85f)),
+            )
+        }
     }
 }
 

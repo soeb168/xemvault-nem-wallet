@@ -68,6 +68,7 @@ import com.example.ui.SyncState
 import com.example.ui.XemUiState
 import com.example.ui.components.InfoTag
 import com.example.ui.components.LatencyPill
+import com.example.ui.components.OnlineStatusBadge
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SecurityBadge
 import com.example.ui.components.StatusPulseDot
@@ -106,13 +107,13 @@ fun NodesScreen(
 ) {
     var selectedFilter by remember { mutableStateOf("SEMUA") }
     var showAddNodeSheet by remember { mutableStateOf(false) }
-    var autoFetchedScanXemVault by rememberSaveable { mutableStateOf(false) }
+    var autoFetchedNemScan by rememberSaveable { mutableStateOf(false) }
     val isScanning = uiState.syncState is SyncState.Scanning
 
-    // Automatically discover nodes from https://soeb168.github.io/ScanXemVault/ when entering Nodes menu
+    // Automatically discover nodes from https://nemscan.io/ when entering Nodes menu
     LaunchedEffect(Unit) {
-        if (!autoFetchedScanXemVault && !isScanning) {
-            autoFetchedScanXemVault = true
+        if (!autoFetchedNemScan && !isScanning) {
+            autoFetchedNemScan = true
             onDiscoverFromNemScan()
         }
     }
@@ -201,14 +202,19 @@ fun NodesScreen(
                                 tint = if (uiState.preferences.autoNodeEnabled) NemTeal else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(24.dp),
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                OnlineStatusBadge(
+                                    online = uiState.activeNode?.online == true,
+                                    isScanning = isScanning,
+                                    latencyMs = uiState.activeNode?.latencyMs ?: 0L,
+                                )
                                 Text(
                                     text = "Auto-Node Cepat & Aman",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "Otomatis memilih node aktif dengan TLS HTTPS, blok tertinggi, dan latensi terendah.",
+                                    text = "Sumber nemscan.io • Otomatis pilih node HTTPS tercepat. Saldo & kunci tetap aman di HP.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -287,7 +293,7 @@ fun NodesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
-                            .testTag("discover_scanxemvault_nodes_btn"),
+                            .testTag("discover_nemscan_nodes_btn"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -303,10 +309,10 @@ fun NodesScreen(
                             Icon(Icons.Rounded.AutoMode, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text("Ambil Otomatis Node (ScanXemVault)")
+                        Text("Ambil Otomatis Node (nemscan.io)")
                     }
                     Text(
-                        text = "Sumber otomatis: ${NemScanNodeFetcher.SCAN_XEM_VAULT_BASE_URL}",
+                        text = "Sumber otomatis: ${NemScanNodeFetcher.NEMSCAN_BASE_URL}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

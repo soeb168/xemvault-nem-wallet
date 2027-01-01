@@ -57,6 +57,7 @@ data class TransactionEntity(
     val signerPublicKey: String = "",
     val txType: Int = 257,
     val deadline: Long = 0L,
+    val txStatus: String = "CONFIRMED", // "BROADCASTING", "PENDING", "CONFIRMED", "FAILED"
 )
 
 @Entity(tableName = "harvest_records")

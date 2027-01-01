@@ -192,6 +192,87 @@ fun InfoTag(
 }
 
 @Composable
+fun OnlineStatusBadge(
+    online: Boolean,
+    isScanning: Boolean = false,
+    latencyMs: Long = 0L,
+    modifier: Modifier = Modifier,
+) {
+    val (bg, fg, border, label) = when {
+        isScanning -> Quad(NemCyanDark, NemCyan, NemCyan.copy(alpha = 0.55f), "SINKRON…")
+        online -> Quad(
+            NemTealDark,
+            NemTeal,
+            NemTeal.copy(alpha = 0.65f),
+            if (latencyMs > 0L) "ONLINE • ${latencyMs}ms" else "ONLINE",
+        )
+        else -> Quad(StatusErrorDark, StatusError, StatusError.copy(alpha = 0.65f), "OFFLINE")
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(99.dp),
+        color = bg,
+        border = BorderStroke(1.dp, border),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            StatusPulseDot(online = online, isScanning = isScanning, sizeDp = 8)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun TxStatusBadge(
+    txStatus: String,
+    modifier: Modifier = Modifier,
+) {
+    val normalized = txStatus.uppercase()
+    val (bg, fg, label, pulse) = when (normalized) {
+        "BROADCASTING" -> Quad(NemCyanDark, NemCyan, "MENGIRIM…", true)
+        "PENDING", "UNCONFIRMED" -> Quad(NemGoldDark, NemGold, "MENUNGGU BLOK", true)
+        "FAILED" -> Quad(StatusErrorDark, StatusError, "GAGAL", false)
+        else -> Quad(NemTealDark, NemTeal, "TERKONFIRMASI", false)
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (pulse) {
+                StatusPulseDot(online = false, isScanning = true, sizeDp = 6)
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = fg,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
 fun CopyAddressChip(
     label: String,
     onClick: () -> Unit,

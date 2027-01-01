@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.data.TransactionEntity
 import com.example.core.data.XemRepository
 import com.example.core.network.NemScanNodeFetcher
 import com.example.core.network.NisAccountFullResponse
@@ -14,6 +15,8 @@ import com.example.core.network.NisNamespaceInfo
 import com.example.core.network.NisTransactionMetaPair
 import com.example.core.network.NisUnconfirmedMetaPair
 import com.example.core.security.NemAddressValidator
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,11 +37,14 @@ data class EcosystemUiState(
     // Multisig / Smart Contract
     val multisigAccount: NisAccountFullResponse? = null,
     val unconfirmedTxs: List<NisUnconfirmedMetaPair> = emptyList(),
-    // Explorer & ScanXemVault source
+    // Explorer & nemscan.io source
     val explorerAccount: NisAccountFullResponse? = null,
     val explorerBlock: NisBlockResponse? = null,
     val explorerTx: NisTransactionMetaPair? = null,
-    val explorerSourceUrl: String = NemScanNodeFetcher.SCAN_XEM_VAULT_BASE_URL,
+    val explorerTxStatus: String = "", // "CONFIRMED", "PENDING", "FAILED", "NOT_FOUND"
+    val explorerLocalTx: TransactionEntity? = null,
+    val explorerTxNote: String = "",
+    val explorerSourceUrl: String = NemScanNodeFetcher.NEMSCAN_BASE_URL,
     val explorerSourceReachable: Boolean = false,
     val explorerSourceStatus: String = "",
     // Live Network Activity Feed
@@ -204,22 +210,112 @@ class NemEcosystemViewModel(private val repository: XemRepository) : ViewModel()
         }
     }
 
-    fun exploreTransaction(hash: String) {
+    fun exploreTransaction(hash: String, activeWalletAddress: String = "") {
         val clean = hash.trim()
-        if (clean.length < 32) {
+        if (clean.length < 12) {
             _state.update { it.copy(statusMessage = "Masukkan hash transaksi hex yang valid") }
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, statusMessage = null) }
-            repository.getTransactionByHash(clean).fold(
-                onSuccess = { tx ->
-                    _state.update { it.copy(isBusy = false, explorerTx = tx, statusMessage = "Transaksi ditemukan") }
-                },
-                onFailure = { err ->
-                    _state.update { it.copy(isBusy = false, explorerTx = null, statusMessage = "Transaksi tidak ditemukan: ${err.message}") }
-                },
-            )
+            _state.update {
+                it.copy(
+                    isBusy = true,
+                    statusMessage = null,
+                    explorerTx = null,
+                    explorerLocalTx = null,
+                    explorerTxStatus = "",
+                    explorerTxNote = "",
+                )
+            }
+            val localTx = runCatching { repository.getLocalTransaction(clean) }.getOrNull()
+            val chainRes = if (clean.startsWith("pending-")) {
+                Result.failure(IllegalStateException("Transaksi lokal masih diproses"))
+            } else {
+                repository.getTransactionByHash(clean)
+            }
+
+            if (chainRes.isSuccess) {
+                val txPair = chainRes.getOrThrow()
+                val height = txPair.meta?.height ?: 0L
+                val isConfirmed = height > 0L
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        explorerTx = txPair,
+                        explorerLocalTx = localTx,
+                        explorerTxStatus = if (isConfirmed) "CONFIRMED" else "PENDING",
+                        explorerTxNote = if (isConfirmed) {
+                            "Terkonfirmasi on-chain di blok #$height"
+                        } else {
+                            "Sudah diterima jaringan, menunggu masuk blok berikutnya"
+                        },
+                        statusMessage = if (isConfirmed) {
+                            "Transaksi ditemukan & terkonfirmasi di Blok #$height"
+                        } else {
+                            "Transaksi diterima jaringan (menunggu blok)"
+                        },
+                    )
+                }
+                return@launch
+            }
+
+            // Fallback: check unconfirmed mempool for active wallet (newly sent tx sits here ~60s)
+            val walletAddr = activeWalletAddress.ifBlank { localTx?.walletAddress.orEmpty() }
+            if (walletAddr.isNotBlank() && NemAddressValidator.isValidAddress(walletAddr)) {
+                val unconfirmedList = repository.getUnconfirmedTransactions(walletAddr).getOrDefault(emptyList())
+                val matchUnconfirmed = unconfirmedList.firstOrNull { item ->
+                    val uHash = item.meta?.data ?: item.meta?.hash?.data.orEmpty()
+                    uHash.equals(clean, ignoreCase = true)
+                }
+                if (matchUnconfirmed != null || localTx?.txStatus == "PENDING" || localTx?.txStatus == "BROADCASTING") {
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            explorerTx = null,
+                            explorerLocalTx = localTx,
+                            explorerTxStatus = "PENDING",
+                            explorerTxNote = "Transaksi berada di mempool NEM (unconfirmed). Biasanya terkonfirmasi dalam ~1 menit.",
+                            statusMessage = "Transaksi berstatus Menunggu Konfirmasi Blok (Mempool)",
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            if (localTx != null) {
+                val st = localTx.txStatus.ifBlank { "CONFIRMED" }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        explorerTx = null,
+                        explorerLocalTx = localTx,
+                        explorerTxStatus = st,
+                        explorerTxNote = when (st) {
+                            "FAILED" -> "Transaksi gagal atau ditolak node sebelum masuk blockchain."
+                            "PENDING", "BROADCASTING" -> "Transaksi sudah tercatat lokal & sedang menunggu konfirmasi node."
+                            else -> "Tercatat di riwayat wallet lokal. Ketuk Muat Ulang jika node sedang sibuk."
+                        },
+                        statusMessage = when (st) {
+                            "FAILED" -> "Status transaksi: Gagal dikirim"
+                            "PENDING", "BROADCASTING" -> "Status transaksi: Menunggu konfirmasi blok"
+                            else -> "Menampilkan catatan lokal transaksi"
+                        },
+                    )
+                }
+                return@launch
+            }
+
+            _state.update {
+                it.copy(
+                    isBusy = false,
+                    explorerTx = null,
+                    explorerLocalTx = null,
+                    explorerTxStatus = "NOT_FOUND",
+                    explorerTxNote = chainRes.exceptionOrNull()?.message
+                        ?: "Hash belum ditemukan di node aktif. Jika baru dikirim, tunggu beberapa detik lalu cari lagi.",
+                    statusMessage = "Transaksi belum ditemukan di node aktif",
+                )
+            }
         }
     }
 
@@ -232,11 +328,14 @@ class NemEcosystemViewModel(private val repository: XemRepository) : ViewModel()
             if (!silent) {
                 _state.update { it.copy(isLoadingLiveFeed = true, liveFeedError = null) }
             }
-            val snapshot = runCatching {
-                repository.fetchScanXemVaultExplorerSnapshot(network = network)
-            }.getOrNull()
-            val blocksRes = repository.getRecentBlocks(count = blockCount)
-            val score = repository.getChainScore().getOrDefault("")
+            val (snapshot, blocksRes, score) = coroutineScope {
+                val snapDef = async {
+                    runCatching { repository.fetchNemScanExplorerSnapshot(network = network) }.getOrNull()
+                }
+                val blkDef = async { repository.getRecentBlocks(count = blockCount) }
+                val scoreDef = async { repository.getChainScore().getOrDefault("") }
+                Triple(snapDef.await(), blkDef.await(), scoreDef.await())
+            }
             blocksRes.fold(
                 onSuccess = { (tipHeight, blocks) ->
                     _state.update { current ->

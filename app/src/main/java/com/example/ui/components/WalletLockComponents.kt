@@ -866,3 +866,373 @@ fun LockSetupSheetContent(
         }
     }
 }
+
+/**
+ * Mandatory security verification panel shown before signing & broadcasting XEM.
+ * Gives users a clear choice between Password (or Pattern if configured) and Fingerprint (Biometric).
+ */
+@Composable
+fun SendAuthVerificationPanel(
+    prefs: VaultPreferences,
+    isBusy: Boolean,
+    onVerified: () -> Unit,
+    onCancel: () -> Unit,
+    onSaveQuickPassword: (password: String, onDone: (Boolean, String) -> Unit) -> Unit = { _, cb ->
+        cb(false, "Pengaturan password belum tersedia.")
+    },
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
+    val bioAvailable = remember(context) { isBiometricAvailable(context) }
+    val hasPassword = prefs.lockPasswordHash.isNotBlank() && prefs.lockPasswordSalt.isNotBlank()
+    val hasPattern = prefs.lockPatternHash.isNotBlank() && prefs.lockPatternSalt.isNotBlank()
+    val scope = rememberCoroutineScope()
+
+    // Choices: "BIOMETRIC" (Sidik Jari / Kunci Layar), "PASSWORD" (Password Wallet), "PATTERN" (if set)
+    var selectedMethod by remember(hasPassword, hasPattern, bioAvailable) {
+        mutableStateOf(
+            when {
+                bioAvailable -> "BIOMETRIC"
+                hasPassword -> "PASSWORD"
+                hasPattern -> "PATTERN"
+                else -> "PASSWORD"
+            }
+        )
+    }
+    var passwordInput by remember { mutableStateOf("") }
+    var confirmPasswordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var isVerifying by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Verifikasi Wajib Sebelum Kirim",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Pilih Sidik Jari atau Password untuk menyetujui pengiriman XEM.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = selectedMethod == "BIOMETRIC",
+                        onClick = {
+                            selectedMethod = "BIOMETRIC"
+                            errorMsg = null
+                        },
+                        label = { Text("Sidik Jari") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("send_auth_bio_tab"),
+                    )
+                    FilterChip(
+                        selected = selectedMethod == "PASSWORD",
+                        onClick = {
+                            selectedMethod = "PASSWORD"
+                            errorMsg = null
+                        },
+                        label = { Text("Password") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Password, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("send_auth_password_tab"),
+                    )
+                    if (hasPattern) {
+                        FilterChip(
+                            selected = selectedMethod == "PATTERN",
+                            onClick = {
+                                selectedMethod = "PATTERN"
+                                errorMsg = null
+                            },
+                            label = { Text("Pola") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Pattern, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("send_auth_pattern_tab"),
+                        )
+                    }
+                }
+
+                when (selectedMethod) {
+                    "BIOMETRIC" -> {
+                        if (!bioAvailable && activity == null) {
+                            Text(
+                                text = "Sensor sidik jari tidak tersedia. Silakan gunakan tab Password.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusError,
+                            )
+                        } else if (!bioAvailable) {
+                            Text(
+                                text = "Sidik jari belum terdaftar di HP ini. Anda masih bisa memakai Kunci Layar HP (PIN/Pola/Password) atau tab Password.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (errorMsg != null) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusError,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            TextButton(
+                                onClick = onCancel,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text("Batal")
+                            }
+                            Button(
+                                onClick = {
+                                    val act = activity
+                                    if (act == null) {
+                                        errorMsg = "Biometrik tidak tersedia. Gunakan Password."
+                                        selectedMethod = "PASSWORD"
+                                    } else {
+                                        errorMsg = null
+                                        launchBiometricPrompt(
+                                            activity = act,
+                                            title = "Konfirmasi Kirim XEM",
+                                            subtitle = "Tempelkan sidik jari atau kunci layar untuk menyetujui transaksi",
+                                            onSuccess = {
+                                                errorMsg = null
+                                                onVerified()
+                                            },
+                                            onError = { err ->
+                                                errorMsg = "$err — atau pilih tab Password."
+                                            },
+                                        )
+                                    }
+                                },
+                                enabled = !isBusy && activity != null,
+                                modifier = Modifier
+                                    .weight(1.6f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("confirm_send_tx_bio_btn"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            ) {
+                                Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Verifikasi & Kirim")
+                            }
+                        }
+                    }
+
+                    "PATTERN" -> {
+                        if (errorMsg != null) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusError,
+                            )
+                        }
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            PatternLockPad(
+                                errorState = errorMsg != null,
+                                onPatternCompleted = { dots ->
+                                    if (isVerifying || isBusy) return@PatternLockPad
+                                    isVerifying = true
+                                    val encoded = WalletLockManager.encodePattern(dots)
+                                    scope.launch {
+                                        val ok = withContext(Dispatchers.Default) {
+                                            WalletLockManager.verifySecret(
+                                                encoded,
+                                                prefs.lockPatternHash,
+                                                prefs.lockPatternSalt,
+                                            )
+                                        }
+                                        isVerifying = false
+                                        if (ok) {
+                                            errorMsg = null
+                                            onVerified()
+                                        } else {
+                                            errorMsg = "Pola salah. Coba lagi."
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        TextButton(
+                            onClick = onCancel,
+                            enabled = !isBusy,
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text("Batal")
+                        }
+                    }
+
+                    else -> {
+                        if (!hasPassword) {
+                            Text(
+                                text = "Password wallet belum dibuat. Buat password keamanan (min. 6 karakter) sekali saja untuk melindungi setiap pengiriman XEM.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = {
+                                passwordInput = it
+                                errorMsg = null
+                            },
+                            label = {
+                                Text(if (hasPassword) "Masukkan Password Wallet" else "Buat Password Baru (min. 6 karakter)")
+                            },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Tampilkan atau sembunyikan password",
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            enabled = !isVerifying && !isBusy,
+                            modifier = Modifier.fillMaxWidth().testTag("send_auth_password_input"),
+                        )
+                        if (!hasPassword) {
+                            OutlinedTextField(
+                                value = confirmPasswordInput,
+                                onValueChange = {
+                                    confirmPasswordInput = it
+                                    errorMsg = null
+                                },
+                                label = { Text("Ulangi Password Baru") },
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                enabled = !isVerifying && !isBusy,
+                                modifier = Modifier.fillMaxWidth().testTag("send_auth_password_confirm_input"),
+                            )
+                        }
+                        if (errorMsg != null) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusError,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            TextButton(
+                                onClick = onCancel,
+                                enabled = !isBusy && !isVerifying,
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text("Batal")
+                            }
+                            Button(
+                                onClick = {
+                                    if (isVerifying || isBusy) return@Button
+                                    if (hasPassword) {
+                                        val candidate = passwordInput
+                                        isVerifying = true
+                                        scope.launch {
+                                            val ok = withContext(Dispatchers.Default) {
+                                                WalletLockManager.verifySecret(
+                                                    candidate,
+                                                    prefs.lockPasswordHash,
+                                                    prefs.lockPasswordSalt,
+                                                )
+                                            }
+                                            isVerifying = false
+                                            if (ok) {
+                                                passwordInput = ""
+                                                errorMsg = null
+                                                onVerified()
+                                            } else {
+                                                errorMsg = "Password tidak cocok. Silakan coba lagi."
+                                            }
+                                        }
+                                    } else {
+                                        if (passwordInput != confirmPasswordInput) {
+                                            errorMsg = "Konfirmasi password tidak sama."
+                                        } else {
+                                            isVerifying = true
+                                            onSaveQuickPassword(passwordInput) { ok, msg ->
+                                                isVerifying = false
+                                                if (ok) {
+                                                    passwordInput = ""
+                                                    confirmPasswordInput = ""
+                                                    errorMsg = null
+                                                    onVerified()
+                                                } else {
+                                                    errorMsg = msg
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = passwordInput.isNotBlank() &&
+                                    (hasPassword || confirmPasswordInput.isNotBlank()) &&
+                                    !isVerifying &&
+                                    !isBusy,
+                                modifier = Modifier
+                                    .weight(1.6f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("confirm_send_tx_btn"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            ) {
+                                Icon(Icons.Rounded.Password, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    when {
+                                        isVerifying -> "Memverifikasi…"
+                                        hasPassword -> "Verifikasi & Kirim"
+                                        else -> "Simpan & Kirim"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -357,12 +357,13 @@ class XemRepository(
             signerPublicKey = signerHex,
             txType = tx.type,
             deadline = tx.deadline,
+            txStatus = "CONFIRMED",
         )
     }
 
     /**
      * Automatically fetches active HTTP & HTTPS NEM NIS1 nodes from
-     * https://soeb168.github.io/ScanXemVault/ and reachable peer-list endpoints,
+     * https://nemscan.io/ and reachable peer-list endpoints,
      * probes them in parallel, and stores them locally.
      */
     suspend fun discoverNodesFromNemScan(): NodeDiscoverySummary = coroutineScope {
@@ -386,7 +387,7 @@ class XemRepository(
                 onlineCount = 0,
                 httpsCount = 0,
                 httpCount = 0,
-                message = "Tidak ada node baru ditemukan dari ScanXemVault / peer-list saat ini.",
+                message = "Tidak ada node baru ditemukan dari nemscan.io / peer-list saat ini.",
             )
         }
 
@@ -412,7 +413,7 @@ class XemRepository(
                 lastCheckedMs = nowMs,
                 statusMessage = probe.statusMessage,
             )
-            // Keep online nodes and ScanXemVault-advertised entries for user visibility
+            // Keep online nodes and nemscan.io-advertised entries for user visibility
             if (probe.online || cand.source == com.example.core.network.NemScanNodeFetcher.SOURCE_LABEL) {
                 val existing = nodeDao.getByUrl(cand.url)
                 if (existing == null || !existing.isCustom) {
@@ -432,9 +433,9 @@ class XemRepository(
         val httpsCount = onlineEntities.count { it.isTls }
         val httpCount = onlineEntities.count { !it.isTls }
         val msg = if (onlineEntities.isNotEmpty()) {
-            "ScanXemVault: ${onlineEntities.size} node aktif ($httpsCount HTTPS, $httpCount HTTP) ditambahkan"
+            "nemscan.io: ${onlineEntities.size} node aktif ($httpsCount HTTPS, $httpCount HTTP) ditambahkan"
         } else {
-            "Diperiksa ${discovered.size} node dari ScanXemVault — belum ada yang merespon"
+            "Diperiksa ${discovered.size} node dari nemscan.io — belum ada yang merespon"
         }
         NodeDiscoverySummary(
             discoveredCount = discovered.size,
@@ -445,9 +446,9 @@ class XemRepository(
         )
     }
 
-    suspend fun fetchScanXemVaultExplorerSnapshot(
+    suspend fun fetchNemScanExplorerSnapshot(
         network: String = "MAINNET",
-    ): com.example.core.network.ScanXemVaultExplorerSnapshot {
+    ): com.example.core.network.NemScanExplorerSnapshot {
         return nemScanFetcher.fetchExplorerSnapshot(network = network)
     }
 
@@ -757,10 +758,44 @@ class XemRepository(
                     IllegalArgumentException("Verifikasi lokal gagal: signature tidak cocok dengan data transaksi.")
                 )
             }
+            val senderAddr = NemCryptoEngine.deriveAddressFromPublicKeyHex(
+                summary.signerPublicKeyHex,
+                summary.network,
+            ).getOrDefault("")
+            val activeWallet = walletDao.getAll().firstOrNull { it.isActive }
+            val walletAddr = activeWallet?.address ?: senderAddr
+            val tempHash = "pending-${cleanSig.take(40).lowercase()}"
+            val tempTx = if (walletAddr.isNotBlank()) {
+                TransactionEntity(
+                    txHash = tempHash,
+                    walletAddress = NemAddressValidator.normalizeAddress(walletAddr),
+                    direction = if (summary.recipientAddress.equals(walletAddr, ignoreCase = true)) "SELF" else "OUT",
+                    counterparty = summary.recipientAddress,
+                    amountMicro = summary.amountMicro,
+                    feeMicro = summary.feeMicro,
+                    message = summary.plainMessage,
+                    blockHeight = 0L,
+                    nemTimestamp = summary.nemTimestamp,
+                    senderAddress = senderAddr,
+                    recipientAddress = summary.recipientAddress,
+                    txType = 257,
+                    deadline = summary.deadline,
+                    txStatus = "BROADCASTING",
+                )
+            } else {
+                null
+            }
+            if (tempTx != null) txDao.upsert(tempTx)
+
             val res = announceWithFailover(summary.network.name, cleanData, cleanSig)
             res.onSuccess { announce ->
+                val txHash = announce.transactionHash?.data.orEmpty()
                 if (announce.code == 1) {
-                    val txHash = announce.transactionHash?.data.orEmpty()
+                    if (tempTx != null) {
+                        val finalHash = txHash.ifBlank { tempHash }
+                        if (finalHash != tempHash) txDao.deleteByHash(tempHash)
+                        txDao.upsert(tempTx.copy(txHash = finalHash, txStatus = "PENDING"))
+                    }
                     if (txHash.isNotBlank()) recentlyNotifiedTxHashes.add(txHash)
                     val currentPrefs = prefs.preferences.first()
                     if (currentPrefs.txNotificationsEnabled && notificationHelper != null) {
@@ -772,9 +807,27 @@ class XemRepository(
                             soundEnabled = currentPrefs.txNotificationSoundEnabled,
                         )
                     }
-                    walletDao.getAll().firstOrNull { it.isActive }?.let { wallet ->
-                        runCatching { syncWalletWithFailover(wallet.address) }
-                    }
+                } else if (tempTx != null) {
+                    val failReason = NisErrorMapper.formatRejection(announce.message, announce.code)
+                    txDao.upsert(
+                        tempTx.copy(
+                            txStatus = "FAILED",
+                            message = listOf(tempTx.message, "Ditolak: $failReason")
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • "),
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                if (tempTx != null) {
+                    txDao.upsert(
+                        tempTx.copy(
+                            txStatus = "FAILED",
+                            message = listOf(tempTx.message, "Gagal kirim: ${err.message?.take(60) ?: "koneksi"}")
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • "),
+                        )
+                    )
                 }
             }
             return res
@@ -931,10 +984,48 @@ class XemRepository(
         ).getOrElse { err ->
             return Result.failure(err)
         }
+        val tempHash = "pending-${signed.signatureHex.take(40).lowercase()}"
+        val pendingEntity = TransactionEntity(
+            txHash = tempHash,
+            walletAddress = NemAddressValidator.normalizeAddress(wallet.address),
+            direction = if (cleanRecipient.equals(wallet.address, ignoreCase = true)) "SELF" else "OUT",
+            counterparty = cleanRecipient,
+            amountMicro = amountMicro,
+            feeMicro = feeMicro,
+            message = plainMessage,
+            blockHeight = 0L,
+            nemTimestamp = nemTimestamp,
+            senderAddress = NemAddressValidator.normalizeAddress(wallet.address),
+            recipientAddress = cleanRecipient,
+            signerPublicKey = derived.publicKeyHex,
+            txType = 257,
+            deadline = nemTimestamp + 3600L,
+            txStatus = "BROADCASTING",
+        )
+        txDao.upsert(pendingEntity)
+
         val announceRes = announceWithFailover(network.name, signed.dataHex, signed.signatureHex)
+        announceRes.onFailure { err ->
+            txDao.upsert(
+                pendingEntity.copy(
+                    txStatus = "FAILED",
+                    message = listOf(plainMessage, "Gagal kirim: ${err.message?.take(60) ?: "koneksi"}")
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • "),
+                )
+            )
+        }
         return announceRes.map { res ->
             if (res.code == 1) {
                 val txHash = res.transactionHash?.data.orEmpty()
+                val finalHash = txHash.ifBlank { tempHash }
+                if (finalHash != tempHash) txDao.deleteByHash(tempHash)
+                txDao.upsert(
+                    pendingEntity.copy(
+                        txHash = finalHash,
+                        txStatus = "PENDING",
+                    )
+                )
                 if (txHash.isNotBlank()) recentlyNotifiedTxHashes.add(txHash)
                 val currentPrefs = prefs.preferences.first()
                 if (currentPrefs.txNotificationsEnabled && notificationHelper != null) {
@@ -946,10 +1037,18 @@ class XemRepository(
                         soundEnabled = currentPrefs.txNotificationSoundEnabled,
                     )
                 }
-                runCatching { syncWalletWithFailover(wallet.address) }
                 res
             } else {
-                res.copy(message = NisErrorMapper.formatRejection(res.message, res.code))
+                val reason = NisErrorMapper.formatRejection(res.message, res.code)
+                txDao.upsert(
+                    pendingEntity.copy(
+                        txStatus = "FAILED",
+                        message = listOf(plainMessage, "Ditolak: $reason")
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • "),
+                    )
+                )
+                res.copy(message = reason)
             }
         }
     }
@@ -1197,35 +1296,64 @@ class XemRepository(
 
     private suspend fun activeNodeUrl(): String = prefs.preferences.first().activeNodeUrl
 
-    suspend fun lookupNamespace(fqn: String) = nisClient.lookupNamespace(activeNodeUrl(), fqn)
+    private suspend fun <T> withNodeFailover(
+        maxAttempts: Int = 3,
+        block: suspend (String) -> Result<T>,
+    ): Result<T> {
+        val currentPrefs = prefs.preferences.first()
+        val candidates = nodeDao.getAll()
+            .filter { it.network == currentPrefs.selectedNetwork }
+            .sortedWith(
+                compareByDescending<NodeEntity> { it.url == currentPrefs.activeNodeUrl }
+                    .thenByDescending { it.online }
+                    .thenBy { !it.isTls }
+                    .thenBy { if (it.latencyMs > 0L) it.latencyMs else Long.MAX_VALUE }
+            )
+            .map { it.url }
+            .ifEmpty { listOf(currentPrefs.activeNodeUrl) }
+            .distinct()
+            .take(maxAttempts)
+
+        var lastError: Throwable? = null
+        for (url in candidates) {
+            val res = block(url)
+            if (res.isSuccess) return res
+            lastError = res.exceptionOrNull()
+        }
+        return Result.failure(lastError ?: IllegalStateException("Tidak ada node ${currentPrefs.selectedNetwork} yang merespon."))
+    }
+
+    suspend fun lookupNamespace(fqn: String) = withNodeFailover { nisClient.lookupNamespace(it, fqn) }
 
     suspend fun getAccountNamespaces(address: String) =
-        nisClient.getAccountNamespaces(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+        withNodeFailover { nisClient.getAccountNamespaces(it, NemAddressValidator.normalizeAddress(address)) }
 
     suspend fun getOwnedMosaics(address: String) =
-        nisClient.getOwnedMosaics(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+        withNodeFailover { nisClient.getOwnedMosaics(it, NemAddressValidator.normalizeAddress(address)) }
 
     suspend fun getMosaicSupply(namespaceId: String, name: String) =
-        nisClient.getMosaicSupply(activeNodeUrl(), namespaceId, name)
+        withNodeFailover { nisClient.getMosaicSupply(it, namespaceId, name) }
 
     suspend fun getAccountMosaicDefinitions(address: String) =
-        nisClient.getAccountMosaicDefinitions(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+        withNodeFailover { nisClient.getAccountMosaicDefinitions(it, NemAddressValidator.normalizeAddress(address)) }
 
     suspend fun getAccountFull(address: String) =
-        nisClient.getAccountFull(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+        withNodeFailover { nisClient.getAccountFull(it, NemAddressValidator.normalizeAddress(address)) }
 
     suspend fun getUnconfirmedTransactions(address: String) =
-        nisClient.getUnconfirmedTransactions(activeNodeUrl(), NemAddressValidator.normalizeAddress(address))
+        withNodeFailover { nisClient.getUnconfirmedTransactions(it, NemAddressValidator.normalizeAddress(address)) }
 
-    suspend fun getBlockAtHeight(height: Long) = nisClient.getBlockAtHeight(activeNodeUrl(), height)
+    suspend fun getBlockAtHeight(height: Long) = withNodeFailover { nisClient.getBlockAtHeight(it, height) }
 
-    suspend fun getChainHeight() = nisClient.getChainHeight(activeNodeUrl())
+    suspend fun getChainHeight() = withNodeFailover { nisClient.getChainHeight(it) }
 
-    suspend fun getChainScore() = nisClient.getChainScore(activeNodeUrl())
+    suspend fun getChainScore() = withNodeFailover { nisClient.getChainScore(it) }
 
-    suspend fun getRecentBlocks(count: Int = 8) = nisClient.getRecentBlocks(activeNodeUrl(), count)
+    suspend fun getRecentBlocks(count: Int = 8) = withNodeFailover { nisClient.getRecentBlocks(it, count) }
 
-    suspend fun getTransactionByHash(hash: String) = nisClient.getTransactionByHash(activeNodeUrl(), hash)
+    suspend fun getTransactionByHash(hash: String) = withNodeFailover { nisClient.getTransactionByHash(it, hash) }
+
+    suspend fun getLocalTransaction(hash: String): TransactionEntity? = txDao.getByHash(hash)
 
     suspend fun setLanguageCode(code: String) = prefs.setLanguageCode(code)
 

@@ -23,7 +23,7 @@ data class DiscoveredNode(
     val source: String,
 )
 
-data class ScanXemVaultExplorerSnapshot(
+data class NemScanExplorerSnapshot(
     val sourceUrl: String,
     val reachable: Boolean,
     val statusMessage: String,
@@ -34,32 +34,32 @@ data class ScanXemVaultExplorerSnapshot(
 
 /**
  * Automatically discovers live HTTP & HTTPS NEM NIS1 nodes and Explorer metadata from:
- * 1) https://soeb168.github.io/ScanXemVault/ (JSON directory or HTML advertised endpoints)
+ * 1) https://nemscan.io/ (NEMSCAN explorer API, node directory & HTML advertised endpoints)
  * 2) Native NIS1 peer-list discovery (/node/peer-list/reachable & /node/peer-list/all)
  *    from currently known online nodes.
  *
  * Security hardening:
  * - followRedirects = false and followSslRedirects = false (no open redirect / downgrade)
- * - Strict HTTPS allowlist via NemAddressValidator.validateScanXemVaultUrl for directory requests
+ * - Strict HTTPS allowlist via NemAddressValidator.validateNemScanUrl for directory requests
  * - Strict URL validation via NemAddressValidator.validateNodeUrl for every discovered node
  * - Bounded response body reading (max 2 MB) to prevent unbounded memory allocation
  */
 class NemScanNodeFetcher {
     companion object {
-        const val SCAN_XEM_VAULT_BASE_URL = "https://soeb168.github.io/ScanXemVault/"
-        const val SOURCE_LABEL = "ScanXemVault"
+        const val NEMSCAN_BASE_URL = "https://nemscan.io/"
+        const val SOURCE_LABEL = "nemscan.io"
         private const val MAX_BODY_BYTES = 2 * 1024 * 1024L
     }
 
     private val directoryClient = OkHttpClient.Builder()
-        .connectTimeout(4_500, TimeUnit.MILLISECONDS)
-        .readTimeout(6_000, TimeUnit.MILLISECONDS)
+        .connectTimeout(3_000, TimeUnit.MILLISECONDS)
+        .readTimeout(3_500, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .addNetworkInterceptor { chain ->
             val hopUrl = chain.request().url.toString()
-            NemAddressValidator.validateScanXemVaultUrl(hopUrl).getOrElse { err ->
-                throw java.io.IOException(err.message ?: "URL sumber ScanXemVault tidak diizinkan")
+            NemAddressValidator.validateNemScanUrl(hopUrl).getOrElse { err ->
+                throw java.io.IOException(err.message ?: "URL sumber nemscan.io tidak diizinkan")
             }
             chain.proceed(chain.request())
         }
@@ -94,20 +94,20 @@ class NemScanNodeFetcher {
         )
     )
 
-    private val scanXemVaultNodeEndpoints = listOf(
-        "${SCAN_XEM_VAULT_BASE_URL}nodes.json",
-        "${SCAN_XEM_VAULT_BASE_URL}api/nodes.json",
-        "${SCAN_XEM_VAULT_BASE_URL}data/nodes.json",
-        "${SCAN_XEM_VAULT_BASE_URL}api/nodes",
-        SCAN_XEM_VAULT_BASE_URL,
+    private val nemScanNodeEndpoints = listOf(
+        "${NEMSCAN_BASE_URL}api/nodes",
+        "${NEMSCAN_BASE_URL}api/nodes.json",
+        "${NEMSCAN_BASE_URL}nodes.json",
+        "${NEMSCAN_BASE_URL}nodes",
+        NEMSCAN_BASE_URL,
     )
 
-    private val scanXemVaultExplorerEndpoints = listOf(
-        "${SCAN_XEM_VAULT_BASE_URL}explorer.json",
-        "${SCAN_XEM_VAULT_BASE_URL}status.json",
-        "${SCAN_XEM_VAULT_BASE_URL}data/status.json",
-        "${SCAN_XEM_VAULT_BASE_URL}nodes.json",
-        SCAN_XEM_VAULT_BASE_URL,
+    private val nemScanExplorerEndpoints = listOf(
+        "${NEMSCAN_BASE_URL}api/status",
+        "${NEMSCAN_BASE_URL}status.json",
+        "${NEMSCAN_BASE_URL}api/nodes",
+        "${NEMSCAN_BASE_URL}nodes",
+        NEMSCAN_BASE_URL,
     )
 
     private val rawNodeUrlRegex = Regex(
@@ -132,22 +132,22 @@ class NemScanNodeFetcher {
     ): List<DiscoveredNode> = withContext(Dispatchers.IO) {
         val discovered = linkedMapOf<String, DiscoveredNode>()
 
-        // 1) Primary source: https://soeb168.github.io/ScanXemVault/ (JSON directory or embedded URLs)
-        for (endpoint in scanXemVaultNodeEndpoints) {
+        // 1) Primary source: https://nemscan.io/ (JSON directory, /nodes page, or embedded URLs)
+        for (endpoint in nemScanNodeEndpoints) {
             if (discovered.size >= maxNodes) break
-            val safeEndpoint = NemAddressValidator.validateScanXemVaultUrl(endpoint).getOrNull() ?: continue
+            val safeEndpoint = NemAddressValidator.validateNemScanUrl(endpoint).getOrNull() ?: continue
             runCatching {
                 val req = Request.Builder()
                     .url(safeEndpoint)
                     .header("Accept", "application/json,text/html;q=0.9")
-                    .header("User-Agent", "XemVault-Android/1.3")
+                    .header("User-Agent", "XemVault-Android/1.5")
                     .get()
                     .build()
                 directoryClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use
                     val body = readBodyBounded(resp.body)
                     if (body.isBlank()) return@use
-                    val fromJson = extractNodesFromScanXemVaultJson(body, network)
+                    val fromJson = extractNodesFromNemScanJson(body, network)
                     fromJson.forEach { node ->
                         if (discovered.size < maxNodes) {
                             discovered.putIfAbsent(node.url, node)
@@ -199,67 +199,76 @@ class NemScanNodeFetcher {
     }
 
     /**
-     * Checks https://soeb168.github.io/ScanXemVault/ for live explorer status, advertised nodes,
+     * Checks https://nemscan.io/ for live explorer status, advertised nodes,
      * and optional block height/chain score metadata.
      */
     suspend fun fetchExplorerSnapshot(
         network: String = "MAINNET",
-    ): ScanXemVaultExplorerSnapshot = withContext(Dispatchers.IO) {
+    ): NemScanExplorerSnapshot = withContext(Dispatchers.IO) {
         val discoveredNodes = linkedMapOf<String, DiscoveredNode>()
         var reachable = false
         var bestHeight = 0L
         var bestScore = ""
 
-        for (endpoint in scanXemVaultExplorerEndpoints) {
-            val safeEndpoint = NemAddressValidator.validateScanXemVaultUrl(endpoint).getOrNull() ?: continue
-            runCatching {
-                val req = Request.Builder()
-                    .url(safeEndpoint)
-                    .header("Accept", "application/json,text/html;q=0.9")
-                    .header("User-Agent", "XemVault-Android/1.3")
-                    .get()
-                    .build()
-                directoryClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    reachable = true
-                    val body = readBodyBounded(resp.body)
-                    if (body.isBlank()) return@use
-                    val trimmed = body.trim()
-                    if (trimmed.startsWith("{")) {
-                        runCatching {
-                            val obj = mapAdapter.fromJson(trimmed)
-                            val h = (obj?.get("height") as? Number)?.toLong()
-                                ?: (obj?.get("blockHeight") as? Number)?.toLong()
-                                ?: (obj?.get("latestBlock") as? Number)?.toLong()
-                                ?: 0L
-                            if (h > bestHeight) bestHeight = h
-                            val s = (obj?.get("chainScore") as? String)
-                                ?: (obj?.get("score") as? String)
-                                ?: ""
-                            if (s.isNotBlank() && bestScore.isBlank()) bestScore = s.take(64)
+        val results = coroutineScope {
+            nemScanExplorerEndpoints.map { endpoint ->
+                async {
+                    val safeEndpoint = NemAddressValidator.validateNemScanUrl(endpoint).getOrNull()
+                        ?: return@async null
+                    runCatching {
+                        val req = Request.Builder()
+                            .url(safeEndpoint)
+                            .header("Accept", "application/json,text/html;q=0.9")
+                            .header("User-Agent", "XemVault-Android/1.5")
+                            .get()
+                            .build()
+                        directoryClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use null
+                            val body = readBodyBounded(resp.body)
+                            if (body.isBlank()) return@use Triple(true, 0L to "", emptyList<DiscoveredNode>())
+                            var h = 0L
+                            var s = ""
+                            val trimmed = body.trim()
+                            if (trimmed.startsWith("{")) {
+                                runCatching {
+                                    val obj = mapAdapter.fromJson(trimmed)
+                                    h = (obj?.get("height") as? Number)?.toLong()
+                                        ?: (obj?.get("blockHeight") as? Number)?.toLong()
+                                        ?: (obj?.get("latestBlock") as? Number)?.toLong()
+                                        ?: 0L
+                                    s = ((obj?.get("chainScore") as? String)
+                                        ?: (obj?.get("score") as? String)
+                                        ?: "").take(64)
+                                }
+                            }
+                            val found = mutableListOf<DiscoveredNode>()
+                            found.addAll(extractNodesFromNemScanJson(body, network))
+                            found.addAll(extractNodesFromText(body, network, source = SOURCE_LABEL))
+                            Triple(true, h to s, found)
                         }
-                    }
-                    extractNodesFromScanXemVaultJson(body, network).forEach { node ->
-                        discoveredNodes.putIfAbsent(node.url, node)
-                    }
-                    extractNodesFromText(body, network, source = SOURCE_LABEL).forEach { node ->
-                        discoveredNodes.putIfAbsent(node.url, node)
-                    }
+                    }.getOrNull()
                 }
-            }
+            }.awaitAll().filterNotNull()
+        }
+
+        for ((ok, meta, nodes) in results) {
+            if (ok) reachable = true
+            if (meta.first > bestHeight) bestHeight = meta.first
+            if (meta.second.isNotBlank() && bestScore.isBlank()) bestScore = meta.second
+            nodes.forEach { node -> discoveredNodes.putIfAbsent(node.url, node) }
         }
 
         val status = when {
             reachable && discoveredNodes.isNotEmpty() ->
-                "Terhubung ke ScanXemVault (${discoveredNodes.size} node terdeteksi)"
+                "Terhubung ke nemscan.io (${discoveredNodes.size} node terdeteksi)"
             reachable ->
-                "Sumber ScanXemVault aktif • Sinkron blok via node NIS1"
+                "Sumber nemscan.io aktif • Sinkron blok via node NIS1"
             else ->
-                "ScanXemVault sedang tidak merespon • Menampilkan blok via node NIS1 aktif"
+                "nemscan.io sedang tidak merespon • Menampilkan blok via node NIS1 aktif"
         }
 
-        ScanXemVaultExplorerSnapshot(
-            sourceUrl = SCAN_XEM_VAULT_BASE_URL,
+        NemScanExplorerSnapshot(
+            sourceUrl = NEMSCAN_BASE_URL,
             reachable = reachable,
             statusMessage = status,
             nodes = discoveredNodes.values.sortedByDescending { it.isTls },
@@ -269,10 +278,10 @@ class NemScanNodeFetcher {
     }
 
     /**
-     * Parses JSON from ScanXemVault (supports top-level array `[...]` or wrapped object
+     * Parses JSON from nemscan.io (supports top-level array `[...]` or wrapped object
      * `{"nodes":[...]}`, `{"data":[...]}`, `{"active":[...]}`) with strict URL validation.
      */
-    fun extractNodesFromScanXemVaultJson(
+    fun extractNodesFromNemScanJson(
         rawJson: String,
         network: String = "MAINNET",
     ): List<DiscoveredNode> {
@@ -372,7 +381,7 @@ class NemScanNodeFetcher {
         validatedUrl.removePrefix("https://").removePrefix("http://").substringBefore(':').substringBefore('/')
 
     /**
-     * Parses a JSON array of node entries (compatible with ScanXemVault / nodewatch schemas),
+     * Parses a JSON array of node entries (compatible with nemscan.io / nodewatch schemas),
      * preferring highest-block nodes and proposing HTTPS:7891 siblings for domain hosts.
      */
     fun extractNodesFromNodeWatchJson(

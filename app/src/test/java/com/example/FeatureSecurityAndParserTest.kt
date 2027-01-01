@@ -166,7 +166,7 @@ class FeatureSecurityAndParserTest {
     }
 
     @Test
-    fun nemScanNodeFetcher_extractNodesFromScanXemVaultJson_supportsWrappedSchemasAndFiltersUnsafe() {
+    fun nemScanNodeFetcher_extractNodesFromNemScanJson_supportsWrappedSchemasAndFiltersUnsafe() {
         val fetcher = NemScanNodeFetcher()
         val wrapped = """
             {
@@ -179,7 +179,7 @@ class FeatureSecurityAndParserTest {
               ]
             }
         """.trimIndent()
-        val nodes = fetcher.extractNodesFromScanXemVaultJson(wrapped, network = "MAINNET")
+        val nodes = fetcher.extractNodesFromNemScanJson(wrapped, network = "MAINNET")
         val urls = nodes.map { it.url }.toSet()
         assertTrue(urls.contains("https://alice2.nem.ninja:7891"))
         assertTrue(urls.contains("http://bigalice3.nem.ninja:7890"))

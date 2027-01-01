@@ -692,7 +692,10 @@ fun SettingsScreen(
                                         valid.fold(
                                             onSuccess = { url ->
                                                 runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                        addCategory(Intent.CATEGORY_BROWSABLE)
+                                                    }
+                                                    context.startActivity(intent)
                                                 }.onFailure {
                                                     onNotify("Tidak dapat membuka browser untuk mengunduh pembaruan.")
                                                 }

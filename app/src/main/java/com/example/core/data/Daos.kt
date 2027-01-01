@@ -73,7 +73,16 @@ interface TransactionDao {
     suspend fun getHashesForWallet(address: String): List<String>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: TransactionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<TransactionEntity>)
+
+    @Query("SELECT * FROM transactions WHERE txHash = :txHash LIMIT 1")
+    suspend fun getByHash(txHash: String): TransactionEntity?
+
+    @Query("DELETE FROM transactions WHERE txHash = :txHash")
+    suspend fun deleteByHash(txHash: String)
 
     @Query("DELETE FROM transactions WHERE walletAddress = :address")
     suspend fun deleteForWallet(address: String)

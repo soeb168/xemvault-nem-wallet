@@ -1,11 +1,14 @@
 package com.example.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,7 +28,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lock
@@ -60,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.data.TransactionEntity
 import com.example.core.network.NisBlockResponse
 import com.example.core.network.NisTransaction
 import com.example.core.security.NemAddressValidator
@@ -67,6 +74,8 @@ import com.example.core.security.NemCryptoEngine
 import com.example.core.security.NemNetwork
 import com.example.ui.EcosystemUiState
 import com.example.ui.components.InfoTag
+import com.example.ui.components.OnlineStatusBadge
+import com.example.ui.components.TxStatusBadge
 import com.example.ui.components.VaultCard
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.MonoDataText
@@ -93,6 +102,11 @@ fun ExplorerModulePanel(
     ecoState: EcosystemUiState,
     activeNodeLabel: String,
     networkCode: String,
+    walletTransactions: List<TransactionEntity> = emptyList(),
+    targetTxHash: String? = null,
+    onTargetTxConsumed: () -> Unit = {},
+    isNodeOnline: Boolean = true,
+    activeNodeLatencyMs: Long = 0L,
     onRefreshLiveFeed: (silent: Boolean) -> Unit,
     onToggleAutoRefresh: (Boolean) -> Unit,
     onToggleBlock: (Long) -> Unit,
@@ -107,6 +121,17 @@ fun ExplorerModulePanel(
     }
     var mode by remember { mutableStateOf("AKUN") }
     var input by remember { mutableStateOf("") }
+
+    // Deep-link from Dashboard / Transfer directly into TX HASH lookup
+    LaunchedEffect(targetTxHash) {
+        val hash = targetTxHash?.trim().orEmpty()
+        if (hash.isNotBlank()) {
+            mode = "TX HASH"
+            input = hash
+            onLookupTx(hash)
+            onTargetTxConsumed()
+        }
+    }
 
     // Fetch live NEM network activity immediately when entering Explorer and optionally auto-refresh
     LaunchedEffect(activeNodeLabel, networkCode) {
@@ -161,24 +186,23 @@ fun ExplorerModulePanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(if (ecoState.liveFeedError == null) NemTeal else StatusError),
-                        )
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Explorer ScanXemVault",
+                                text = "Explorer NEMSCAN",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "ScanXemVault • $activeNodeLabel • ${nemNetwork.label}",
+                                text = "$activeNodeLabel • ${nemNetwork.label}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                            OnlineStatusBadge(
+                                online = isNodeOnline && ecoState.liveFeedError == null,
+                                isScanning = ecoState.isLoadingLiveFeed,
+                                latencyMs = activeNodeLatencyMs,
                             )
                         }
                     }
@@ -278,7 +302,7 @@ fun ExplorerModulePanel(
                     )
                 }
 
-                // Verified ScanXemVault source banner & open link
+                // Verified nemscan.io source banner & open link
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (ecoState.explorerSourceReachable) NemTealDark.copy(alpha = 0.5f) else SlateElevated,
@@ -298,7 +322,7 @@ fun ExplorerModulePanel(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             InfoTag(
-                                text = "ScanXemVault",
+                                text = "nemscan.io",
                                 containerColor = if (ecoState.explorerSourceReachable) NemTealDark else NemCyanDark,
                                 contentColor = if (ecoState.explorerSourceReachable) NemTeal else NemCyan,
                             )
@@ -324,7 +348,7 @@ fun ExplorerModulePanel(
                         }
                         OutlinedButton(
                             onClick = {
-                                val validated = NemAddressValidator.validateScanXemVaultUrl(ecoState.explorerSourceUrl)
+                                val validated = NemAddressValidator.validateNemScanUrl(ecoState.explorerSourceUrl)
                                 validated.fold(
                                     onSuccess = { safeUrl ->
                                         runCatching {
@@ -333,18 +357,18 @@ fun ExplorerModulePanel(
                                             }
                                             context.startActivity(intent)
                                         }.onFailure {
-                                            onNotify("Tidak ada browser tersedia untuk membuka ScanXemVault")
+                                            onNotify("Tidak ada browser tersedia untuk membuka nemscan.io")
                                         }
                                     },
                                     onFailure = {
-                                        onNotify("URL sumber ScanXemVault tidak valid")
+                                        onNotify("URL sumber nemscan.io tidak valid")
                                     },
                                 )
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp)
-                                .testTag("open_scanxemvault_btn"),
+                                .testTag("open_nemscan_btn"),
                             border = BorderStroke(1.dp, NemTeal.copy(alpha = 0.6f)),
                         ) {
                             Icon(
@@ -354,7 +378,7 @@ fun ExplorerModulePanel(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("Buka ScanXemVault", color = NemTeal)
+                            Text("Buka nemscan.io", color = NemTeal)
                         }
                     }
                 }
@@ -366,12 +390,33 @@ fun ExplorerModulePanel(
                         border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = "Gagal mengambil blok live: ${ecoState.liveFeedError}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusError,
-                            modifier = Modifier.padding(10.dp),
-                        )
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Koneksi blok sedang terganggu (${ecoState.liveFeedError}). Saldo & kunci Anda tetap aman di perangkat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusError,
+                            )
+                            OutlinedButton(
+                                onClick = { onRefreshLiveFeed(false) },
+                                enabled = !ecoState.isLoadingLiveFeed,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("explorer_retry_feed_btn"),
+                                border = BorderStroke(1.dp, StatusError.copy(alpha = 0.65f)),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = StatusError,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Coba Muat Ulang", color = StatusError)
+                            }
+                        }
                     }
                 }
             }
@@ -413,6 +458,42 @@ fun ExplorerModulePanel(
                             },
                         )
                     },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (input.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { input = "" },
+                                    modifier = Modifier.testTag("explorer_clear_input_btn"),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Clear,
+                                        contentDescription = "Hapus teks pencarian",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                                        if (pasted.isNotBlank()) {
+                                            input = pasted
+                                            onNotify("Teks ditempel dari clipboard")
+                                        } else {
+                                            onNotify("Clipboard kosong")
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("explorer_paste_input_btn"),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ContentPaste,
+                                        contentDescription = "Tempel dari clipboard",
+                                        tint = NemCyan,
+                                    )
+                                }
+                            }
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = if (mode == "BLOK") KeyboardType.Number else KeyboardType.Text,
                     ),
@@ -439,7 +520,7 @@ fun ExplorerModulePanel(
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Cari via ScanXemVault / Node Aktif")
+                    Text("Cari via nemscan.io / Node Aktif")
                 }
 
                 if (mode == "AKUN") {
@@ -477,32 +558,189 @@ fun ExplorerModulePanel(
                         }
                     }
                 } else if (mode == "BLOK") {
-                    ecoState.explorerBlock?.let { b ->
+                    val blk = ecoState.explorerBlock
+                    if (blk != null) {
                         LiveBlockCard(
-                            block = b,
+                            block = blk,
                             network = nemNetwork,
                             expanded = true,
                             onToggleExpand = {},
                             onNotify = onNotify,
                         )
+                    } else if (ecoState.statusMessage?.contains("Gagal memuat blok", ignoreCase = true) == true) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SlateElevated,
+                            border = BorderStroke(1.dp, SlateBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "Nomor blok belum ditemukan di node aktif. Pastikan tinggi blok tidak melebihi blok terbaru (#${if (ecoState.liveBlockHeight > 0) ecoState.liveBlockHeight else "—"}).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
                     }
                 } else {
-                    ecoState.explorerTx?.let { pair ->
-                        val tx = pair.transaction
-                        if (tx != null) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                InfoTag(
-                                    text = "BLOK #${pair.meta?.height ?: 0L}",
-                                    containerColor = NemTealDark,
-                                    contentColor = NemTeal,
+                    if (walletTransactions.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Transaksi Wallet Anda (ketuk untuk cek status):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                walletTransactions.take(5).forEach { wtx ->
+                                    val isPending = wtx.txStatus.equals("PENDING", true) || wtx.txStatus.equals("BROADCASTING", true)
+                                    val isFailed = wtx.txStatus.equals("FAILED", true)
+                                    val chipAccent = when {
+                                        isFailed -> StatusError
+                                        isPending -> NemGold
+                                        else -> NemTeal
+                                    }
+                                    val chipBg = when {
+                                        isFailed -> StatusErrorDark
+                                        isPending -> NemGoldDark
+                                        else -> NemTealDark
+                                    }
+                                    val dirLabel = when (wtx.direction) {
+                                        "IN" -> "+"
+                                        "SELF" -> "⇄"
+                                        else -> "-"
+                                    }
+                                    FilterChip(
+                                        selected = input.equals(wtx.txHash, ignoreCase = true),
+                                        onClick = {
+                                            input = wtx.txHash
+                                            onLookupTx(wtx.txHash)
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "$dirLabel${NemAddressValidator.formatMicroXem(wtx.amountMicro, 2)} • ${wtx.txHash.take(8)}…",
+                                                style = MonoDataText.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                                                maxLines = 1,
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("explorer_recent_tx_chip"),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = chipBg,
+                                            selectedLabelColor = chipAccent,
+                                            containerColor = SlateElevated,
+                                            labelColor = chipAccent,
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = input.equals(wtx.txHash, ignoreCase = true),
+                                            borderColor = chipAccent.copy(alpha = 0.45f),
+                                            selectedBorderColor = chipAccent,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (ecoState.explorerTxStatus.isNotBlank() || ecoState.explorerTxNote.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SlateElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                when (ecoState.explorerTxStatus.uppercase()) {
+                                    "CONFIRMED" -> NemTeal.copy(alpha = 0.55f)
+                                    "PENDING", "BROADCASTING", "UNCONFIRMED" -> NemGold.copy(alpha = 0.55f)
+                                    "FAILED" -> StatusError.copy(alpha = 0.55f)
+                                    else -> SlateBorder
+                                },
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (ecoState.explorerTxStatus.isNotBlank() && ecoState.explorerTxStatus != "NOT_FOUND") {
+                                        TxStatusBadge(txStatus = ecoState.explorerTxStatus)
+                                    } else if (ecoState.explorerTxStatus == "NOT_FOUND") {
+                                        InfoTag("BELUM TERINDEKS", NemGoldDark, NemGold)
+                                    }
+                                    val pairHeight = ecoState.explorerTx?.meta?.height ?: 0L
+                                    if (pairHeight > 0L) {
+                                        InfoTag(
+                                            text = "BLOK #$pairHeight",
+                                            containerColor = NemTealDark,
+                                            contentColor = NemTeal,
+                                        )
+                                    }
+                                }
+                                if (ecoState.explorerTxNote.isNotBlank()) {
+                                    Text(
+                                        text = ecoState.explorerTxNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val pair = ecoState.explorerTx
+                    val tx = pair?.transaction
+                    val localTx = ecoState.explorerLocalTx
+                    if (tx != null) {
+                        BlockTransactionItem(
+                            index = 1,
+                            tx = tx,
+                            txHash = pair.meta?.hash?.data,
+                            network = nemNetwork,
+                            onNotify = onNotify,
+                        )
+                    } else if (localTx != null) {
+                        LocalTxExplorerCard(
+                            tx = localTx,
+                            onNotify = onNotify,
+                            onRetryLookup = { onLookupTx(localTx.txHash) },
+                        )
+                    } else if (ecoState.explorerTxStatus == "NOT_FOUND") {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SlateElevated,
+                            border = BorderStroke(1.dp, NemGold.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Transaksi yang baru dikirim biasanya butuh 10–60 detik untuk muncul di semua node NIS1. Dana Anda tetap aman — coba cek kembali sebentar lagi.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                BlockTransactionItem(
-                                    index = 1,
-                                    tx = tx,
-                                    txHash = pair.meta?.hash?.data,
-                                    network = nemNetwork,
-                                    onNotify = onNotify,
-                                )
+                                OutlinedButton(
+                                    onClick = { if (input.isNotBlank()) onLookupTx(input) },
+                                    enabled = input.isNotBlank() && !ecoState.isBusy,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("explorer_retry_tx_btn"),
+                                    border = BorderStroke(1.dp, NemGold.copy(alpha = 0.65f)),
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = NemGold, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Cek Ulang Status", color = NemGold)
+                                }
                             }
                         }
                     }
@@ -989,6 +1227,124 @@ private fun BlockTransactionItem(
                     style = MonoDataText.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
                     color = NemCyan,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalTxExplorerCard(
+    tx: TransactionEntity,
+    onNotify: (String) -> Unit,
+    onRetryLookup: () -> Unit,
+) {
+    val context = LocalContext.current
+    val isPending = tx.txStatus.equals("PENDING", true) || tx.txStatus.equals("BROADCASTING", true)
+    val isFailed = tx.txStatus.equals("FAILED", true)
+    val accent = when {
+        isFailed -> StatusError
+        isPending -> NemGold
+        else -> NemTeal
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ObsidianBackground.copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TxStatusBadge(txStatus = tx.txStatus)
+                Text(
+                    text = NemAddressValidator.formatMicroXem(tx.amountMicro, 4, true),
+                    style = MonoDataText.copy(fontWeight = FontWeight.Bold),
+                    color = accent,
+                )
+            }
+            Text(
+                text = "Catatan lokal wallet (otomatis disinkronkan ke on-chain)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (tx.senderAddress.isNotBlank() || tx.recipientAddress.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (tx.senderAddress.isNotBlank()) NemAddressValidator.shortenAddress(tx.senderAddress) else "—",
+                        style = MonoDataText.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "ke",
+                        tint = NemTeal,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (tx.recipientAddress.isNotBlank()) NemAddressValidator.shortenAddress(tx.recipientAddress) else tx.counterparty,
+                        style = MonoDataText.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                        color = NemGold,
+                    )
+                }
+            }
+            Text(
+                text = "Fee: ${NemAddressValidator.formatMicroXem(tx.feeMicro, 4, true)} • ${if (tx.blockHeight > 0L) "Blok #${tx.blockHeight}" else "Menunggu masuk blok"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (tx.message.isNotBlank()) {
+                Text(
+                    text = "Memo / Catatan: ${tx.message}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "TX Hash: ${tx.txHash.take(24)}…",
+                    style = MonoDataText.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                    color = NemCyan,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(
+                    onClick = {
+                        copyToClipboard(context, "Hash Transaksi", tx.txHash)
+                        onNotify("Hash transaksi disalin")
+                    },
+                ) {
+                    Icon(
+                        Icons.Rounded.ContentCopy,
+                        contentDescription = "Salin hash transaksi",
+                        tint = NemCyan,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            if (isPending && !tx.txHash.startsWith("pending-")) {
+                OutlinedButton(
+                    onClick = onRetryLookup,
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                    border = BorderStroke(1.dp, NemGold.copy(alpha = 0.65f)),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = NemGold, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Periksa Konfirmasi Blok Sekarang", color = NemGold)
+                }
             }
         }
     }

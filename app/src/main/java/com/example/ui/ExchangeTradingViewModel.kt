@@ -43,6 +43,10 @@ data class TradingUiState(
     val publicIpv6Address: String? = null,
     val isLoadingPublicIp: Boolean = false,
     val publicIpError: String? = null,
+    val isMarketOnline: Boolean = false,
+    val marketLatencyMs: Long = 0L,
+    val lastUpdatedAtMs: Long = 0L,
+    val autoRefreshEnabled: Boolean = true,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 ) {
@@ -131,13 +135,20 @@ class ExchangeTradingViewModel(
         }
     }
 
-    fun refreshMarket() {
+    fun toggleAutoRefresh(enabled: Boolean) {
+        _uiState.update { it.copy(autoRefreshEnabled = enabled) }
+    }
+
+    fun refreshMarket(silent: Boolean = false) {
         val state = _uiState.value
         val ex = state.selectedExchange
         val sym = state.selectedSymbol
         val tf = state.selectedTimeframe
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMarket = true, isLoadingCandles = true, errorMessage = null) }
+            if (!silent) {
+                _uiState.update { it.copy(isLoadingMarket = true, isLoadingCandles = true, errorMessage = null) }
+            }
+            val startMs = System.currentTimeMillis()
             val (tickerRes, bookRes, candlesRes, tradesRes) = coroutineScope {
                 val tDef = async { tradingClient.fetchTicker(ex, sym) }
                 val bDef = async { tradingClient.fetchOrderBook(ex, sym) }
@@ -145,6 +156,8 @@ class ExchangeTradingViewModel(
                 val trDef = async { tradingClient.fetchRecentTrades(ex, sym) }
                 MarketSnapshot(tDef.await(), bDef.await(), cDef.await(), trDef.await())
             }
+            val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            val anySuccess = tickerRes.isSuccess || bookRes.isSuccess || candlesRes.isSuccess || tradesRes.isSuccess
             _uiState.update { curr ->
                 if (curr.selectedExchange != ex || curr.selectedSymbol != sym) return@update curr
                 curr.copy(
@@ -154,7 +167,10 @@ class ExchangeTradingViewModel(
                     recentTrades = tradesRes.getOrNull() ?: curr.recentTrades,
                     isLoadingMarket = false,
                     isLoadingCandles = false,
-                    errorMessage = tickerRes.exceptionOrNull()?.message,
+                    isMarketOnline = anySuccess,
+                    marketLatencyMs = if (anySuccess) elapsedMs else 0L,
+                    lastUpdatedAtMs = if (anySuccess) System.currentTimeMillis() else curr.lastUpdatedAtMs,
+                    errorMessage = if (anySuccess) null else tickerRes.exceptionOrNull()?.message,
                 )
             }
         }

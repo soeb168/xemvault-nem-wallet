@@ -43,23 +43,30 @@ class SecurityHardeningTest {
     }
 
     @Test
-    fun validateScanXemVaultUrl_enforcesExactHttpsHostAndPathPrefix() {
-        assertTrue(NemAddressValidator.validateScanXemVaultUrl("https://soeb168.github.io/ScanXemVault/").isSuccess)
-        assertTrue(NemAddressValidator.validateScanXemVaultUrl("https://soeb168.github.io/ScanXemVault/nodes.json").isSuccess)
-        assertTrue(NemAddressValidator.validateScanXemVaultUrl("https://soeb168.github.io/ScanXemVault").isSuccess)
+    fun validateNemScanUrl_enforcesExactHttpsHostAndNoTraversal() {
+        assertTrue(NemAddressValidator.validateNemScanUrl("https://nemscan.io/").isSuccess)
+        assertTrue(NemAddressValidator.validateNemScanUrl("https://nemscan.io/nodes").isSuccess)
+        assertTrue(NemAddressValidator.validateNemScanUrl("https://www.nemscan.io/api/status").isSuccess)
 
         val blocked = listOf(
-            "http://soeb168.github.io/ScanXemVault/",
-            "https://soeb168.github.io/ScanXemVault/../other",
-            "https://soeb168.github.io/other-repo/",
-            "https://soeb168.github.io@evil.example/ScanXemVault/",
-            "https://soeb168.github.io:8443/ScanXemVault/",
-            "https://evil.example/ScanXemVault/",
-            "https://soeb168.github.io/ScanXemVault/" + "x".repeat(520),
+            "http://nemscan.io/",
+            "https://nemscan.io/../secret",
+            "https://nemscan.io@evil.example/",
+            "https://nemscan.io:8443/",
+            "https://evil.example/nemscan.io/",
+            "https://soeb168.github.io/ScanXemVault/",
+            "https://nemscan.io/" + "x".repeat(520),
         )
         for (url in blocked) {
-            assertTrue("Expected blocked ScanXemVault URL: $url", NemAddressValidator.validateScanXemVaultUrl(url).isFailure)
+            assertTrue("Expected blocked nemscan.io URL: $url", NemAddressValidator.validateNemScanUrl(url).isFailure)
         }
+
+        val allowedAboutHosts = setOf("nem.io", "nemnodes.org", "nem.fyi", "github.com", "discord.com", "x.com", "docs.symbolplatform.com")
+        assertTrue(NemAddressValidator.validateTrustedExternalUrl("https://nem.io/", allowedAboutHosts).isSuccess)
+        assertTrue(NemAddressValidator.validateTrustedExternalUrl("https://nemnodes.org/supernodes/", allowedAboutHosts).isSuccess)
+        assertTrue(NemAddressValidator.validateTrustedExternalUrl("http://nem.io/", allowedAboutHosts).isFailure)
+        assertTrue(NemAddressValidator.validateTrustedExternalUrl("https://nem.io@evil.example/", allowedAboutHosts).isFailure)
+        assertTrue(NemAddressValidator.validateTrustedExternalUrl("https://phishing.example/", allowedAboutHosts).isFailure)
     }
 
     @Test

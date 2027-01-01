@@ -6,8 +6,9 @@ data class AppStrings(
     val navHome: String = "Beranda",
     val navNodes: String = "Node",
     val navTrading: String = "Trading",
-    val navSend: String = "Kirim/Terima",
+    val navSend: String = "Kirim",
     val navFeatures: String = "Fitur",
+    val navAbout: String = "Tentang",
     val totalBalance: String = "Total Saldo",
     val xemUnitPrice: String = "Harga 1 XEM",
     val allCurrencies: String = "Semua Mata Uang",
@@ -41,7 +42,7 @@ object LocalizedStrings {
     ) {
         "id" -> AppStrings()
         "ms" -> AppStrings(
-            navHome = "Utama", navNodes = "Nod", navTrading = "Dagang", navSend = "Hantar/Terima", navFeatures = "Ciri",
+            navHome = "Utama", navNodes = "Nod", navTrading = "Dagang", navSend = "Hantar", navFeatures = "Ciri", navAbout = "Perihal",
             totalBalance = "Jumlah Baki", xemUnitPrice = "Harga 1 XEM", allCurrencies = "Semua Mata Wang",
             send = "Hantar", receive = "Terima", sync = "Segerak", payout = "Bayaran", trading = "Dagang",
             settings = "Tetapan", securityAudit = "Audit Keselamatan", language = "Bahasa", currency = "Mata Wang",
@@ -50,7 +51,7 @@ object LocalizedStrings {
             aboutNem = "Tentang NEM (XEM)", contactUs = "Hubungi Kami", followDeviceLang = "Ikut Bahasa Telefon (Auto)",
         )
         "en" -> AppStrings(
-            navHome = "Home", navNodes = "Nodes", navTrading = "Trade", navSend = "Send/Receive", navFeatures = "Tools",
+            navHome = "Home", navNodes = "Nodes", navTrading = "Trade", navSend = "Send", navFeatures = "Tools", navAbout = "About",
             totalBalance = "Total Balance", xemUnitPrice = "1 XEM Price", allCurrencies = "All Currencies",
             send = "Send", receive = "Receive", sync = "Sync", payout = "Payout", trading = "Trading",
             settings = "Settings", securityAudit = "Security Audit", language = "Language", currency = "Currency",

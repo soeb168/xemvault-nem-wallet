@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -42,6 +43,7 @@ import com.example.ui.theme.StatusError
 fun TransactionDetailSheetContent(
     tx: TransactionEntity,
     onSaveSenderAsContact: (address: String) -> Unit,
+    onOpenInExplorer: (txHash: String) -> Unit = {},
     onNotify: (String) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -88,15 +90,18 @@ fun TransactionDetailSheetContent(
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            InfoTag(
-                text = when (tx.direction) {
-                    "IN" -> "MASUK"
-                    "SELF" -> "DIRI SENDIRI"
-                    else -> "KELUAR"
-                },
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = accent,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TxStatusBadge(txStatus = tx.txStatus)
+                InfoTag(
+                    text = when (tx.direction) {
+                        "IN" -> "MASUK"
+                        "SELF" -> "DIRI SENDIRI"
+                        else -> "KELUAR"
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = accent,
+                )
+            }
         }
 
         Surface(
@@ -185,6 +190,24 @@ fun TransactionDetailSheetContent(
                     DetailRow("Batas Waktu", NemAddressValidator.formatNemTimestamp(tx.deadline))
                 }
                 DetailRow("Pesan / Memo", tx.message.ifBlank { "—" })
+            }
+        }
+
+        if (tx.txHash.isNotBlank()) {
+            Button(
+                onClick = { onOpenInExplorer(tx.txHash) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("open_tx_explorer_from_detail_btn"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+            ) {
+                Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Lacak Status di Menu Explorer")
             }
         }
 
