@@ -290,6 +290,9 @@ private fun SendAndAnnounceSection(
     var amountStr by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var showConfirmSheet by remember { mutableStateOf(false) }
+    var pendingOfflineBroadcast by remember {
+        mutableStateOf<Triple<String, String, (Boolean, String) -> Unit>?>(null)
+    }
     var lastSentHash by remember { mutableStateOf("") }
     var lastSentMessage by remember { mutableStateOf("") }
     var lastSentSuccess by remember { mutableStateOf(false) }
@@ -630,7 +633,9 @@ private fun SendAndAnnounceSection(
             hasActiveWallet = activeWallet != null,
             isBroadcasting = uiState.isBroadcasting,
             onSignOffline = onSignOffline,
-            onBroadcastSignedTx = onBroadcastSignedTx,
+            onBroadcastSignedTx = { dataHex, sigHex, onDone ->
+                pendingOfflineBroadcast = Triple(dataHex, sigHex, onDone)
+            },
             onFetchNetworkTime = onFetchNetworkTime,
             onNotify = onNotify,
         )
@@ -770,6 +775,49 @@ private fun SendAndAnnounceSection(
                         }
                     },
                     onCancel = { showConfirmSheet = false },
+                    onSaveQuickPassword = onSaveQuickPassword,
+                )
+            }
+        }
+    }
+
+    val pendingBroadcast = pendingOfflineBroadcast
+    if (pendingBroadcast != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { pendingOfflineBroadcast = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Verifikasi Siaran Transaksi Offline",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Pilih sidik jari atau password HP Anda sebelum menyiarkan transaksi bertanda tangan ke jaringan NEM.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SendAuthVerificationPanel(
+                    prefs = prefs,
+                    isBusy = uiState.isBroadcasting,
+                    actionTitle = "Verifikasi Wajib Sebelum Siarkan",
+                    confirmLabel = "Verifikasi & Siarkan",
+                    onVerified = {
+                        val (dHex, sHex, callback) = pendingBroadcast
+                        pendingOfflineBroadcast = null
+                        onBroadcastSignedTx(dHex, sHex, callback)
+                    },
+                    onCancel = { pendingOfflineBroadcast = null },
                     onSaveQuickPassword = onSaveQuickPassword,
                 )
             }

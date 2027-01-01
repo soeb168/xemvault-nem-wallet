@@ -544,6 +544,7 @@ fun XemVaultApp(
 
                             VaultDestination.TRADING -> TradingScreen(
                                 uiState = tradingUiState,
+                                vaultPrefs = uiState.preferences,
                                 onSelectExchange = tradingViewModel::selectExchange,
                                 onSelectSymbol = tradingViewModel::selectSymbol,
                                 onSelectTimeframe = tradingViewModel::selectTimeframe,
@@ -555,6 +556,12 @@ fun XemVaultApp(
                                 onClearApiCredentials = tradingViewModel::clearApiCredentials,
                                 onSubmitOrder = tradingViewModel::submitOrder,
                                 onCancelOrder = tradingViewModel::cancelOrder,
+                                onSaveQuickPassword = { password, onDone ->
+                                    viewModel.enablePasswordLock(password, biometricEnabled = true) { ok, msg ->
+                                        if (ok) isUnlocked = true
+                                        onDone(ok, msg)
+                                    }
+                                },
                                 onNotify = viewModel::emitMessage,
                             )
 

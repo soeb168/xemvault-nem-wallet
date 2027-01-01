@@ -1,13 +1,19 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +36,7 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Pattern
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -87,16 +94,103 @@ fun Context.findFragmentActivity(): FragmentActivity? {
     return null
 }
 
-fun isBiometricAvailable(context: Context): Boolean {
+data class DeviceAuthCapabilities(
+    val hasBiometric: Boolean,
+    val hasDeviceCredential: Boolean,
+) {
+    val hasAnyDeviceLock: Boolean get() = hasBiometric || hasDeviceCredential
+}
+
+fun getDeviceAuthCapabilities(context: Context): DeviceAuthCapabilities {
     val manager = BiometricManager.from(context)
-    val result = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
-    return result == BiometricManager.BIOMETRIC_SUCCESS
+    val bioResult = manager.canAuthenticate(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+    )
+    val hasBio = bioResult == BiometricManager.BIOMETRIC_SUCCESS
+    val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val hasKeyguardSecure = km?.isDeviceSecure == true
+    val hasCred = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        manager.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL) ==
+            BiometricManager.BIOMETRIC_SUCCESS || hasKeyguardSecure
+    } else {
+        hasKeyguardSecure
+    }
+    return DeviceAuthCapabilities(hasBiometric = hasBio, hasDeviceCredential = hasCred)
+}
+
+fun isBiometricAvailable(context: Context): Boolean {
+    return getDeviceAuthCapabilities(context).hasBiometric
 }
 
 fun launchBiometricPrompt(
     activity: FragmentActivity,
     title: String = "Buka Kunci XemVault",
-    subtitle: String = "Gunakan sidik jari untuk mengakses wallet Anda",
+    subtitle: String = "Gunakan sidik jari atau kunci layar HP Anda",
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit,
+) {
+    val caps = getDeviceAuthCapabilities(activity)
+    val executor = ContextCompat.getMainExecutor(activity)
+    val prompt = BiometricPrompt(
+        activity,
+        executor,
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                super.onAuthenticationSucceeded(result)
+                onSuccess()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                super.onAuthenticationError(errorCode, errString)
+                onError(errString.toString())
+            }
+
+            override fun onAuthenticationFailed() {
+                super.onAuthenticationFailed()
+                onError("Verifikasi tidak dikenali. Silakan coba lagi.")
+            }
+        },
+    )
+    val builder = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(title)
+        .setSubtitle(subtitle)
+    val info = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && caps.hasDeviceCredential -> {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            ).build()
+        }
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && caps.hasBiometric -> {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+                .setNegativeButtonText("Batal")
+                .build()
+        }
+        caps.hasDeviceCredential -> {
+            @Suppress("DEPRECATION")
+            builder.setDeviceCredentialAllowed(true).build()
+        }
+        else -> {
+            builder.setNegativeButtonText("Batal").build()
+        }
+    }
+    try {
+        prompt.authenticate(info)
+    } catch (e: Exception) {
+        onError(e.message ?: "Autentikasi perangkat tidak tersedia.")
+    }
+}
+
+fun launchFingerprintOnlyPrompt(
+    activity: FragmentActivity,
+    title: String = "Verifikasi Sidik Jari",
+    subtitle: String = "Tempelkan sidik jari Anda untuk menyetujui transaksi",
+    negativeButtonText: String = "Pilih Password",
     onSuccess: () -> Unit,
     onError: (String) -> Unit,
 ) {
@@ -126,11 +220,67 @@ fun launchBiometricPrompt(
         .setSubtitle(subtitle)
         .setAllowedAuthenticators(
             BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                BiometricManager.Authenticators.BIOMETRIC_WEAK
         )
+        .setNegativeButtonText(negativeButtonText)
         .build()
-    prompt.authenticate(info)
+    try {
+        prompt.authenticate(info)
+    } catch (e: Exception) {
+        onError(e.message ?: "Sensor sidik jari tidak tersedia.")
+    }
+}
+
+fun launchDeviceCredentialOnlyPrompt(
+    activity: FragmentActivity,
+    title: String = "Konfirmasi Kunci Layar HP",
+    subtitle: String = "Masukkan PIN, Pola, atau Password HP Anda",
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit,
+    onLegacyIntent: ((android.content.Intent) -> Unit)? = null,
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    onError(errString.toString())
+                }
+
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                    onError("Kunci layar salah. Silakan coba lagi.")
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .build()
+        try {
+            prompt.authenticate(info)
+        } catch (e: Exception) {
+            onError(e.message ?: "Kunci layar HP tidak tersedia.")
+        }
+    } else {
+        val km = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        @Suppress("DEPRECATION")
+        val intent = km?.createConfirmDeviceCredentialIntent(title, subtitle)
+        if (intent != null && onLegacyIntent != null) {
+            onLegacyIntent(intent)
+        } else {
+            onError("Kunci layar HP belum diaktifkan di perangkat ini.")
+        }
+    }
 }
 
 @Composable
@@ -875,6 +1025,9 @@ fun LockSetupSheetContent(
 fun SendAuthVerificationPanel(
     prefs: VaultPreferences,
     isBusy: Boolean,
+    actionTitle: String = "Verifikasi Wajib Sebelum Kirim",
+    actionSubtitle: String = "Pilih metode verifikasi sesuai keamanan yang aktif di HP Anda.",
+    confirmLabel: String = "Verifikasi & Kirim",
     onVerified: () -> Unit,
     onCancel: () -> Unit,
     onSaveQuickPassword: (password: String, onDone: (Boolean, String) -> Unit) -> Unit = { _, cb ->
@@ -883,27 +1036,43 @@ fun SendAuthVerificationPanel(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
-    val bioAvailable = remember(context) { isBiometricAvailable(context) }
+    val authCaps = remember(context) { getDeviceAuthCapabilities(context) }
+    val hasBio = authCaps.hasBiometric && activity != null
+    val hasDeviceCred = authCaps.hasDeviceCredential && activity != null
     val hasPassword = prefs.lockPasswordHash.isNotBlank() && prefs.lockPasswordSalt.isNotBlank()
     val hasPattern = prefs.lockPatternHash.isNotBlank() && prefs.lockPatternSalt.isNotBlank()
     val scope = rememberCoroutineScope()
 
-    // Choices: "BIOMETRIC" (Sidik Jari / Kunci Layar), "PASSWORD" (Password Wallet), "PATTERN" (if set)
-    var selectedMethod by remember(hasPassword, hasPattern, bioAvailable) {
-        mutableStateOf(
-            when {
-                bioAvailable -> "BIOMETRIC"
-                hasPassword -> "PASSWORD"
-                hasPattern -> "PATTERN"
-                else -> "PASSWORD"
-            }
-        )
-    }
     var passwordInput by remember { mutableStateOf("") }
     var confirmPasswordInput by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var isVerifying by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val legacyCredLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            errorMsg = null
+            onVerified()
+        } else {
+            errorMsg = "Verifikasi kunci layar HP dibatalkan atau salah."
+        }
+    }
+
+    // Build available choices strictly matching what is enrolled on this phone + configured in app
+    val availableMethods = remember(hasBio, hasDeviceCred, hasPassword, hasPattern) {
+        buildList {
+            if (hasBio) add("BIOMETRIC")
+            if (hasDeviceCred) add("DEVICE_CRED")
+            if (hasPassword || (!hasBio && !hasDeviceCred)) add("PASSWORD")
+            if (hasPattern) add("PATTERN")
+        }
+    }
+
+    var selectedMethod by remember(availableMethods) {
+        mutableStateOf(availableMethods.firstOrNull() ?: "PASSWORD")
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -917,7 +1086,7 @@ fun SendAuthVerificationPanel(
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -931,54 +1100,88 @@ fun SendAuthVerificationPanel(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Verifikasi Wajib Sebelum Kirim",
+                            text = actionTitle,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Pilih Sidik Jari atau Password untuk menyetujui pengiriman XEM.",
+                            text = actionSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
+                // Device security status indicator matching what's active on the phone
+                val deviceStatusText = when {
+                    hasBio && hasDeviceCred -> "Terdeteksi di HP: Sidik Jari & Kunci Layar (PIN/Pola/Password)"
+                    hasBio -> "Terdeteksi di HP: Sidik Jari"
+                    hasDeviceCred -> "Terdeteksi di HP: Kunci Layar (PIN/Pola/Password)"
+                    else -> "Kunci layar / sidik jari HP belum aktif. Gunakan Password Wallet."
+                }
+                Text(
+                    text = deviceStatusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (authCaps.hasAnyDeviceLock) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                // Choice chips matching phone capabilities
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    FilterChip(
-                        selected = selectedMethod == "BIOMETRIC",
-                        onClick = {
-                            selectedMethod = "BIOMETRIC"
-                            errorMsg = null
-                        },
-                        label = { Text("Sidik Jari") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("send_auth_bio_tab"),
-                    )
-                    FilterChip(
-                        selected = selectedMethod == "PASSWORD",
-                        onClick = {
-                            selectedMethod = "PASSWORD"
-                            errorMsg = null
-                        },
-                        label = { Text("Password") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Password, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("send_auth_password_tab"),
-                    )
-                    if (hasPattern) {
+                    if ("BIOMETRIC" in availableMethods) {
+                        FilterChip(
+                            selected = selectedMethod == "BIOMETRIC",
+                            onClick = {
+                                selectedMethod = "BIOMETRIC"
+                                errorMsg = null
+                            },
+                            label = { Text("Sidik Jari", maxLines = 1) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("send_auth_bio_tab"),
+                        )
+                    }
+                    if ("DEVICE_CRED" in availableMethods) {
+                        FilterChip(
+                            selected = selectedMethod == "DEVICE_CRED",
+                            onClick = {
+                                selectedMethod = "DEVICE_CRED"
+                                errorMsg = null
+                            },
+                            label = { Text("PIN/PW HP", maxLines = 1) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("send_auth_device_cred_tab"),
+                        )
+                    }
+                    if ("PASSWORD" in availableMethods) {
+                        FilterChip(
+                            selected = selectedMethod == "PASSWORD",
+                            onClick = {
+                                selectedMethod = "PASSWORD"
+                                errorMsg = null
+                            },
+                            label = { Text("Password", maxLines = 1) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Password, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("send_auth_password_tab"),
+                        )
+                    }
+                    if ("PATTERN" in availableMethods) {
                         FilterChip(
                             selected = selectedMethod == "PATTERN",
                             onClick = {
                                 selectedMethod = "PATTERN"
                                 errorMsg = null
                             },
-                            label = { Text("Pola") },
+                            label = { Text("Pola", maxLines = 1) },
                             leadingIcon = {
                                 Icon(Icons.Rounded.Pattern, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
@@ -989,19 +1192,11 @@ fun SendAuthVerificationPanel(
 
                 when (selectedMethod) {
                     "BIOMETRIC" -> {
-                        if (!bioAvailable && activity == null) {
-                            Text(
-                                text = "Sensor sidik jari tidak tersedia. Silakan gunakan tab Password.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StatusError,
-                            )
-                        } else if (!bioAvailable) {
-                            Text(
-                                text = "Sidik jari belum terdaftar di HP ini. Anda masih bisa memakai Kunci Layar HP (PIN/Pola/Password) atau tab Password.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = "Gunakan sensor sidik jari HP Anda untuk menyetujui pengiriman ini.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         if (errorMsg != null) {
                             Text(
                                 text = errorMsg.orEmpty(),
@@ -1022,29 +1217,28 @@ fun SendAuthVerificationPanel(
                             }
                             Button(
                                 onClick = {
-                                    val act = activity
-                                    if (act == null) {
-                                        errorMsg = "Biometrik tidak tersedia. Gunakan Password."
-                                        selectedMethod = "PASSWORD"
-                                    } else {
-                                        errorMsg = null
-                                        launchBiometricPrompt(
-                                            activity = act,
-                                            title = "Konfirmasi Kirim XEM",
-                                            subtitle = "Tempelkan sidik jari atau kunci layar untuk menyetujui transaksi",
-                                            onSuccess = {
-                                                errorMsg = null
-                                                onVerified()
-                                            },
-                                            onError = { err ->
-                                                errorMsg = "$err — atau pilih tab Password."
-                                            },
-                                        )
-                                    }
+                                    val act = activity ?: return@Button
+                                    errorMsg = null
+                                    launchFingerprintOnlyPrompt(
+                                        activity = act,
+                                        title = "Konfirmasi dengan Sidik Jari",
+                                        subtitle = "Tempelkan sidik jari Anda untuk melanjutkan",
+                                        negativeButtonText = if (hasDeviceCred) "Gunakan PIN/PW HP" else "Batal",
+                                        onSuccess = {
+                                            errorMsg = null
+                                            onVerified()
+                                        },
+                                        onError = { err ->
+                                            errorMsg = err
+                                            if (hasDeviceCred && err.contains("PIN/PW", ignoreCase = true)) {
+                                                selectedMethod = "DEVICE_CRED"
+                                            }
+                                        },
+                                    )
                                 },
                                 enabled = !isBusy && activity != null,
                                 modifier = Modifier
-                                    .weight(1.6f)
+                                    .weight(1.7f)
                                     .defaultMinSize(minHeight = 48.dp)
                                     .testTag("confirm_send_tx_bio_btn"),
                                 colors = ButtonDefaults.buttonColors(
@@ -1054,7 +1248,64 @@ fun SendAuthVerificationPanel(
                             ) {
                                 Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Verifikasi & Kirim")
+                                Text(confirmLabel, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    "DEVICE_CRED" -> {
+                        Text(
+                            text = "Gunakan PIN, Pola, atau Password kunci layar yang terpasang di HP Anda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (errorMsg != null) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusError,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            TextButton(
+                                onClick = onCancel,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text("Batal")
+                            }
+                            Button(
+                                onClick = {
+                                    val act = activity ?: return@Button
+                                    errorMsg = null
+                                    launchDeviceCredentialOnlyPrompt(
+                                        activity = act,
+                                        title = "Konfirmasi Kunci Layar HP",
+                                        subtitle = "Masukkan PIN, Pola, atau Password HP Anda",
+                                        onSuccess = {
+                                            errorMsg = null
+                                            onVerified()
+                                        },
+                                        onError = { err -> errorMsg = err },
+                                        onLegacyIntent = { intent -> legacyCredLauncher.launch(intent) },
+                                    )
+                                },
+                                enabled = !isBusy && activity != null,
+                                modifier = Modifier
+                                    .weight(1.7f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("confirm_send_tx_device_cred_btn"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            ) {
+                                Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(confirmLabel, maxLines = 1)
                             }
                         }
                     }
@@ -1224,8 +1475,8 @@ fun SendAuthVerificationPanel(
                                 Text(
                                     when {
                                         isVerifying -> "Memverifikasi…"
-                                        hasPassword -> "Verifikasi & Kirim"
-                                        else -> "Simpan & Kirim"
+                                        hasPassword -> confirmLabel
+                                        else -> "Simpan & Lanjutkan"
                                     }
                                 )
                             }
