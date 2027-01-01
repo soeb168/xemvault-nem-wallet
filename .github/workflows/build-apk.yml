@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag versi untuk GitHub Release (contoh: v1.4.0)"
+        description: "Tag versi untuk GitHub Release (contoh: v1.5.0)"
         required: false
-        default: "v1.4.0"
+        default: "v1.5.0"
       publish_release:
         description: "Terbitkan APK ke halaman GitHub Releases"
         required: false
@@ -148,13 +148,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Rename APK for easy download
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.4.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/XemVault-v1.5.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: XemVault-debug-apk
-          path: app/build/outputs/apk/debug/XemVault-v1.4.0.apk
+          path: app/build/outputs/apk/debug/XemVault-v1.5.0.apk
           retention-days: 30
           if-no-files-found: error
 
@@ -162,17 +162,17 @@ jobs:
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.4.0' }}
-          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.4.0' }}
+          tag_name: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.5.0' }}
+          name: XemVault ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || inputs.release_tag || 'v1.5.0' }}
           body: |
-            Rilis pembaruan **XemVault v1.4.0** (di atas rilis `v1.3.1`) dengan peningkatan navigasi, pemindaian QR, sumber ScanXemVault, dan penguatan keamanan:
-            - **Auto-Masuk ke Dompet saat Audit 100/100:** saat masuk awal atau membuka kunci, jika hasil audit keamanan mencapai skor 100 tanpa kegagalan, aplikasi langsung membuka menu **Dompet** secara otomatis.
-            - **Menu Kirim/Terima & Scan Barcode/QR:** menu Kirim kini menjadi **Kirim/Terima** dengan dukungan tambah kontak serta kirim XEM langsung melalui scan barcode/QR (lengkap dengan dukungan faktur nominal/pesan dan fallback tempel teks).
-            - **Node & Explorer dari ScanXemVault:** mengganti sumber lama dengan `https://soeb168.github.io/ScanXemVault/` termasuk pengambilan node otomatis saat membuka menu Node serta tautan langsung tervalidasi di panel Explorer.
-            - **Penguatan Keamanan Tambahan:** membatasi sumber ScanXemVault hanya ke HTTPS resmi tanpa pengalihan otomatis, membatasi pembacaan respons hingga 2 MB, memblokir format IP singkat lokal dan URL berlebih, menolak QR kunci privat di pemindai kirim/kontak, serta membersihkan karakter kontrol pada data faktur QR.
+            Rilis pembaruan **XemVault v1.5.0** (di atas rilis `v1.4.0`) dengan pembaruan sumber `nemscan.io`, terminal Trading real-time, menu Tentang, dan penguatan keamanan:
+            - **Node & Explorer dari `nemscan.io`:** beralih ke `https://nemscan.io/` dengan validasi allowlist HTTPS ketat tanpa pengalihan otomatis, batas baca 2 MB, dan pencatatan aktivitas kirim langsung yang terhubung ke Explorer.
+            - **Terminal Trading Responsif:** tampilan pasar ala web exchange lengkap dengan indikator online real-time, grafik candlestick + OHLC/MA7, serta buku pesanan berdampingan di layar lebar.
+            - **Menu Tentang (Resources & Komunitas):** tab baru di samping Fitur berisi tautan HTTPS resmi berlogo untuk `nem.io`, `nemnodes.org`, `Supernode`, `nem.fyi`, `GitHub`, `Discord`, `X (Twitter)`, dan `Komunitas Simbol`.
+            - **Penguatan Keamanan Tambahan:** tautan eksternal di **Hubungi Kami** divalidasi dengan `ContactSheetClient.validateHttpsUrl` dan seluruh intent browser dibatasi dengan `CATEGORY_BROWSABLE`.
 
             ### Hasil Uji & Keamanan Aplikasi
-            **39 dari 39 unit & uji keamanan LOLOS (0 gagal, 0 error)**, termasuk validasi allowlist ScanXemVault, pemblokiran alamat lokal singkat, parser node ScanXemVault, sanitasi faktur QR, kriptografi NEM (`NemCryptoEngineTest`), keamanan mendalam (`WalletSecurityDeepTest`), dan pengerasan (`SecurityHardeningTest`).
+            **46 dari 46 unit & uji keamanan LOLOS (0 gagal, 0 error)**, termasuk validasi allowlist `nemscan.io` & tautan menu **Tentang**, pemblokiran alamat lokal singkat, sanitasi faktur QR, kriptografi NEM (`NemCryptoEngineTest`), keamanan mendalam (`WalletSecurityDeepTest`), dan pengerasan (`SecurityHardeningTest`).
 
             **Yang sudah aman di aplikasi ini:**
             - **Penyimpanan kunci:** *private key* dan API key exchange dienkripsi lokal dengan **Android Keystore AES-256-GCM** (IV acak unik, buffer memori dibersihkan setelah dipakai).
@@ -182,5 +182,5 @@ jobs:
             **Catatan agar pemakaian tetap aman:**
             - **Prioritaskan node HTTPS (`:7891`):** beberapa node publik NEM NIS1 masih menggunakan HTTP (`:7890`) untuk kompatibilitas jaringan, jadi tetap pilih node SSL/TLS di menu Node.
             - **Simpan cadangan offline:** pastikan frasa **12/24 kata** (+ kata sandi tambahan jika dipakai) dicatat di kertas/offline dan aktifkan kunci aplikasi (PIN/Pola/Biometrik).
-          files: app/build/outputs/apk/debug/XemVault-v1.4.0.apk
+          files: app/build/outputs/apk/debug/XemVault-v1.5.0.apk
           make_latest: "true"

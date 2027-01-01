@@ -1,6 +1,6 @@
 {
   "name": "XemVault",
-  "description": "Wallet NEM (XEM) NIS1 dengan seleksi node aktif otomatis & cepat, transaksi aman terenkripsi Keystore, serta monitor payout harvesting dan sinkronisasi node.",
+  "description": "Dompet Android non-kustodial NEM (XEM) NIS1 dengan node & explorer nemscan.io, terminal trading spot real-time, kunci biometrik/password, serta enkripsi lokal Android Keystore AES-256-GCM.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
